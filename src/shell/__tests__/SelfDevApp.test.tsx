@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, userEvent, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, userEvent, waitFor } from '@testing-library/react-native';
 import { Linking } from 'react-native';
 
 import { nodeSqlite } from '../../__fixtures__/node-sqlite';
@@ -455,6 +455,38 @@ describe('SelfDevApp', () => {
 
     await waitFor(() => expect(s.scheduled.at(-1)).toHaveLength(PLAN_DAYS - 1));
     expect(s.scheduled.at(-1)).not.toContainEqual(coming);
+  });
+
+  describe('a tapped reminder', () => {
+    function tapping() {
+      const listeners = new Set<(screen: string) => void>();
+      const s = services(nodeSqlite());
+      s.services.onNotificationOpen = (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      };
+      return { s, tap: (id: string) => act(() => listeners.forEach((l) => l(id))) };
+    }
+
+    it('opens the screen the reminder names', async () => {
+      const { s, tap } = tapping();
+      await render(<SelfDevApp defaultLayer={layer} services={s.services} />);
+      await screen.findByRole('header', { name: 'Today' });
+
+      await tap('history');
+
+      expect(await screen.findByRole('header', { name: 'History' })).toBeOnTheScreen();
+    });
+
+    it('leaves the AI screen for it', async () => {
+      const { s, tap } = tapping();
+      await render(<SelfDevApp defaultLayer={layer} services={s.services} />);
+      await fireEvent.press(await screen.findByRole('button', { name: 'AI' }));
+
+      await tap('history');
+
+      expect(await screen.findByRole('header', { name: 'History' })).toBeOnTheScreen();
+    });
   });
 
   it('asks for an API key before the agent can work, and keeps it in secret storage', async () => {

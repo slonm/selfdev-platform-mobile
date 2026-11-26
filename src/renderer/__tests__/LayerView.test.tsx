@@ -63,6 +63,36 @@ describe('LayerView', () => {
     expect(store.list('diary')).toHaveLength(0);
   });
 
+  describe('opening a screen on request (a tapped reminder)', () => {
+    const store = () => createMemoryStore(() => Date.UTC(2026, 9, 14, 21, 0));
+
+    it('shows that screen at once, with a way back to the tabs', async () => {
+      const user = userEvent.setup();
+      await render(<LayerView layer={sampleLayer} store={store()} openScreen={{ id: 'history', seq: 1 }} />);
+
+      expect(screen.getByRole('header', { name: 'History' })).toBeOnTheScreen();
+      await user.press(screen.getByRole('button', { name: 'Back' }));
+      expect(screen.getByRole('header', { name: 'Today' })).toBeOnTheScreen();
+    });
+
+    it('opens it again for a new request after the person has left it', async () => {
+      const user = userEvent.setup();
+      const view = (seq: number) => <LayerView layer={sampleLayer} store={store()} openScreen={{ id: 'history', seq }} />;
+      const { rerender } = await render(view(1));
+      await user.press(screen.getByRole('button', { name: 'Back' }));
+
+      await rerender(view(2));
+
+      expect(screen.getByRole('header', { name: 'History' })).toBeOnTheScreen();
+    });
+
+    it('ignores a screen the layer does not have', async () => {
+      await render(<LayerView layer={sampleLayer} store={store()} openScreen={{ id: 'missing', seq: 1 }} />);
+
+      expect(screen.getByRole('header', { name: 'Today' })).toBeOnTheScreen();
+    });
+  });
+
   it('navigates with a button and comes back', async () => {
     const { user } = await setup();
 

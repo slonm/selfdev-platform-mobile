@@ -129,6 +129,8 @@ const reminderSchema = z.strictObject({
   weekday: z.int().min(1).max(7).optional(),
   title: z.string(),
   body: z.string().optional(),
+  /** Screen the app opens when the notification is tapped, so the form it asks for is right there. */
+  screen: z.string().optional(),
   /**
    * Leaves out a day's reminder when `collection` got a record within `withinHours` before it,
    * e.g. the diary reminder once the diary is already filled in.
@@ -197,6 +199,7 @@ function checkReferences(layer: UserLayer, actions: readonly string[]): Validati
   layer.reminders?.forEach((r, i) => {
     if (reminderIds.has(r.id)) fail(['reminders', i, 'id'], `duplicate reminder id "${r.id}"`);
     reminderIds.add(r.id);
+    if (r.screen !== undefined && !hasScreen(r.screen)) fail(['reminders', i, 'screen'], `no screen "${r.screen}"`);
     const skip = r.skipIfRecorded?.collection;
     if (skip !== undefined && !Object.hasOwn(layer.collections, skip)) {
       fail(['reminders', i, 'skipIfRecorded', 'collection'], `no collection "${skip}"`);

@@ -2,10 +2,10 @@ import type { DataStore } from '../data/store';
 import type { Reminder } from '../user-layer/document';
 
 /** A reminder resolved to the fields an OS notification scheduler needs. */
-export type DailyReminder = { id: string; hour: number; minute: number; title: string; body?: string };
+export type DailyReminder = { id: string; hour: number; minute: number; title: string; body?: string; screen?: string };
 
 /** One notification at `at` (epoch ms); `id` is unique per occurrence. */
-export type OnceReminder = { id: string; at: number; title: string; body?: string };
+export type OnceReminder = { id: string; at: number; title: string; body?: string; screen?: string };
 
 /**
  * The OS notification scheduler as the platform uses it; the device implementation wraps
@@ -49,7 +49,7 @@ export async function syncReminders(
     const hour = Number(r.time.slice(0, 2));
     const minute = Number(r.time.slice(3, 5));
     if (!r.skipIfRecorded && r.weekday === undefined) {
-      await notifier.scheduleDaily({ id: r.id, hour, minute, title: r.title, body: r.body });
+      await notifier.scheduleDaily({ id: r.id, hour, minute, title: r.title, body: r.body, screen: r.screen });
       continue;
     }
     const skip = r.skipIfRecorded;
@@ -60,7 +60,7 @@ export async function syncReminders(
         : nextOccurrences(now, hour, minute, PLAN_WEEKS, 7, r.weekday % 7);
     for (const at of plan) {
       if (skip && times.some((t) => t <= at && t >= at - skip.withinHours * HOUR)) continue;
-      await notifier.scheduleOnce({ id: `${r.id}@${at}`, at, title: r.title, body: r.body });
+      await notifier.scheduleOnce({ id: `${r.id}@${at}`, at, title: r.title, body: r.body, screen: r.screen });
     }
   }
 }

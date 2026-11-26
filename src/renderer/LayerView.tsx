@@ -21,6 +21,7 @@ export function LayerView({
   runningLabel = 'Working…',
   context = {},
   editLabels = defaultEditLabels,
+  openScreen,
 }: {
   layer: UserLayer;
   store: DataStore;
@@ -32,6 +33,8 @@ export function LayerView({
   context?: Omit<ActionContext, 'store' | 'layer'>;
   /** Words of the record editor opened by a long press on a list row. */
   editLabels?: EditLabels;
+  /** Shows screen `id` on top of the tabs, e.g. the one a tapped reminder names; a higher `seq` asks again. */
+  openScreen?: { id: string; seq: number };
 }) {
   const store = useMemo(
     () => withComputed(baseStore, layer, { onError: (c, m) => console.warn(`computed collection "${c}": ${m}`) }),
@@ -45,6 +48,12 @@ export function LayerView({
   const screenId = stack.at(-1) ?? layer.tabs[tab]?.screen;
   const current = screenId === undefined ? undefined : layer.screens[screenId];
   const navigate = (id: string) => setStack([...stack, id]);
+  // Only a new request opens a screen; a layer change must not pull the person back to it.
+  const [openedSeq, setOpenedSeq] = useState<number | undefined>();
+  if (openScreen && openScreen.seq !== openedSeq) {
+    setOpenedSeq(openScreen.seq);
+    if (Object.hasOwn(layer.screens, openScreen.id)) setStack([openScreen.id]);
+  }
   const generation = layerGeneration(layer);
   // Held here rather than in the node, so a run that finishes while another tab is open still reports.
   const [runs, setRuns] = useState<Record<string, RunState>>({});

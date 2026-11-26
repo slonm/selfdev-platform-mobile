@@ -43,6 +43,22 @@ describe('syncReminders', () => {
     ]);
   });
 
+  it('hands the screen a reminder opens to the scheduler, daily and one by one', async () => {
+    const { notifier, calls } = recordingNotifier();
+
+    await syncReminders(
+      [
+        { id: 'morning', time: '08:05', title: 'Sleep', screen: 'sleepForm' },
+        { id: 'evening', time: '21:00', title: 'Diary', screen: 'diaryForm', skipIfRecorded: { collection: 'diary', withinHours: 12 } },
+      ],
+      notifier,
+      { store: createMemoryStore(), now: at(0, 22) }
+    );
+
+    expect(calls[1]).toMatchObject(['scheduleDaily', { id: 'morning', screen: 'sleepForm' }]);
+    expect(calls[2]).toMatchObject(['scheduleOnce', { screen: 'diaryForm' }]);
+  });
+
   it('clears everything when the layer has no reminders', async () => {
     const { notifier, calls } = recordingNotifier();
 

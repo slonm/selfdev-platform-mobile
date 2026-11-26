@@ -44,6 +44,7 @@ will receive).
   screens:     { <id>: { title, body: [ node… ] } },
   tabs:        [ { screen, title } ],           // at least one
   reminders?:  [ { id, time: "HH:MM", title, body?,          // daily, ids unique
+                   screen?: <screen id>,                    // opened when the notification is tapped
                    weekday?: 1..7,                          // weekly: 1 Monday … 7 Sunday
                    skipIfRecorded?: { collection, withinHours } } ],  // 0 < hours <= 168
   scripts?:    { <name>: { source, tests: [ { name, input, expect } ] } },    // ≥ 1 test each
@@ -66,6 +67,10 @@ A reminder with skipIfRecorded is left out on a day when `collection` already go
 day of a repeating notification, so such a reminder is scheduled as one notification per day for
 the next 14 days (`PLAN_DAYS`), re-planned at launch and whenever that collection changes; an app
 left closed for longer stops reminding until it is opened.
+
+A reminder with `screen` opens that screen, on top of the tabs with a Back button, when it is tapped,
+also when the tap launches the app (`PlatformServices.onNotificationOpen`, `LayerView.openScreen`). Put
+the form the reminder asks for alone on such a screen, so the person lands on it ready to answer.
 
 A collection with "compute": "<script>" is derived, read-only: main({ collections }) receives every
 stored collection as [{ createdAt, values }] and returns records of the same shape, restricted to

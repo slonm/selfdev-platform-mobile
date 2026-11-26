@@ -211,6 +211,18 @@ describe('validateLayer', () => {
     expect(errorPaths(layer)).toEqual([['reminders', 0, 'skipIfRecorded', 'collection']]);
   });
 
+  it('accepts a reminder that opens an existing screen', () => {
+    const layer = { ...sampleLayer(), reminders: [{ id: 'evening', time: '21:00', title: 'Diary', screen: 'history' }] };
+
+    expect(errorPaths(layer)).toEqual([]);
+  });
+
+  it('rejects a reminder that opens a missing screen', () => {
+    const layer = { ...sampleLayer(), reminders: [{ id: 'evening', time: '21:00', title: 'Diary', screen: 'missing' }] };
+
+    expect(errorPaths(layer)).toEqual([['reminders', 0, 'screen']]);
+  });
+
   it('accepts a weekly reminder on a weekday (1 Monday … 7 Sunday) skipped for up to a week', () => {
     const skipIfRecorded = { collection: 'diary', withinHours: 168 };
     const layer = { ...sampleLayer(), reminders: [{ id: 'week', time: '20:00', weekday: 7, title: 'Week', skipIfRecorded }] };

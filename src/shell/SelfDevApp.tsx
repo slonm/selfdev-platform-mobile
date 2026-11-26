@@ -43,6 +43,11 @@ export type PlatformServices = {
   useUpdates?: () => UpdatesView;
   /** Calls `listener` each time the app returns to the foreground; returns the unsubscribe function. */
   onForeground?: (listener: () => void) => () => void;
+  /**
+   * Calls `listener` with the screen id of a reminder the person tapped, also for the tap that
+   * launched the app; returns the unsubscribe function.
+   */
+  onNotificationOpen?: (listener: (screen: string) => void) => () => void;
   /** Writes a consistent copy of `db` to a fresh file and returns its URI (see `snapshotInto`). */
   snapshotDatabase?: (db: SqlDatabase) => Promise<string>;
 };
@@ -151,6 +156,15 @@ export function SelfDevApp({
   const [history, setHistory] = useState<History<UserLayer> | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [view, setView] = useState<'app' | 'agent'>('app');
+  const [openScreen, setOpenScreen] = useState<{ id: string; seq: number } | undefined>();
+  useEffect(
+    () =>
+      services.onNotificationOpen?.((id) => {
+        setView('app');
+        setOpenScreen((s) => ({ id, seq: (s?.seq ?? 0) + 1 }));
+      }),
+    [services]
+  );
   const launchMarked = useRef(false);
   // `services` is stable for the app's lifetime, so the same hook runs on every render.
   const useUpdates = services.useUpdates ?? useNoUpdates;
@@ -323,6 +337,7 @@ export function SelfDevApp({
             actions={actions}
             runningLabel={strings.running}
             context={actionContext(booted)}
+            openScreen={openScreen}
             editLabels={{
               save: strings.editSave,
               delete: strings.editDelete,

@@ -45,6 +45,17 @@ export function createExpoServices(opts: { databaseName?: string; channelName?: 
       await snapshotInto(db, decodeURIComponent(file.uri.replace(/^file:\/\//, '')));
       return file.uri;
     },
+    onNotificationOpen(listener) {
+      const open = (response: Notifications.NotificationResponse | null) => {
+        const screen = response?.notification.request.content.data?.screen;
+        if (typeof screen === 'string') listener(screen);
+      };
+      // The tap that launched the app arrives as the last response, not as an event.
+      open(Notifications.getLastNotificationResponse());
+      Notifications.clearLastNotificationResponse();
+      const sub = Notifications.addNotificationResponseReceivedListener(open);
+      return () => sub.remove();
+    },
     onForeground(listener) {
       const sub = AppState.addEventListener('change', (state) => {
         if (state === 'active') listener();
@@ -132,7 +143,7 @@ function expoNotifier(channelName: string): Notifier {
       if (!(await ensureReady())) return;
       await Notifications.scheduleNotificationAsync({
         identifier: r.id,
-        content: { title: r.title, body: r.body },
+        content: { title: r.title, body: r.body, data: { screen: r.screen } },
         trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour: r.hour, minute: r.minute, channelId: CHANNEL_ID },
       });
     },
@@ -140,7 +151,7 @@ function expoNotifier(channelName: string): Notifier {
       if (!(await ensureReady())) return;
       await Notifications.scheduleNotificationAsync({
         identifier: r.id,
-        content: { title: r.title, body: r.body },
+        content: { title: r.title, body: r.body, data: { screen: r.screen } },
         trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: r.at, channelId: CHANNEL_ID },
       });
     },
