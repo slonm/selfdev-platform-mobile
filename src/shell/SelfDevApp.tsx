@@ -329,7 +329,14 @@ export function SelfDevApp({
               </View>
             )}
             <View style={styles.spacer} />
-            <SmallButton label={strings.ai} onPress={() => setView('agent')} />
+            <SmallButton
+              label={strings.ai}
+              onPress={() => {
+                // The view remounts on return; a request kept here would open its screen again.
+                setOpenScreen(undefined);
+                setView('agent');
+              }}
+            />
           </View>
           <LayerView
             layer={layer}

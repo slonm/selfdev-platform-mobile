@@ -478,6 +478,19 @@ describe('SelfDevApp', () => {
       expect(await screen.findByRole('header', { name: 'History' })).toBeOnTheScreen();
     });
 
+    it('does not open it again when the person comes back from the AI screen later', async () => {
+      const { s, tap } = tapping();
+      await render(<SelfDevApp defaultLayer={layer} services={s.services} />);
+      await screen.findByRole('header', { name: 'Today' });
+      await tap('history');
+      await screen.findByRole('header', { name: 'History' });
+
+      await fireEvent.press(screen.getByRole('button', { name: 'AI' }));
+      await fireEvent.press(await screen.findByRole('button', { name: 'Back' }));
+
+      expect(await screen.findByRole('header', { name: 'Today' })).toBeOnTheScreen();
+    });
+
     it('leaves the AI screen for it', async () => {
       const { s, tap } = tapping();
       await render(<SelfDevApp defaultLayer={layer} services={s.services} />);
