@@ -389,6 +389,49 @@ describe('LayerView', () => {
     expect(height('mood 0')).toBeLessThan(height('mood 2'));
   });
 
+  describe('chart dates and gaps', () => {
+    async function chartOf(days: number[]) {
+      const layer: UserLayer = {
+        ...sampleLayer,
+        screens: { ...sampleLayer.screens, about: { title: 'About', body: [{ type: 'chart', collection: 'diary', series: ['mood'] }] } },
+      };
+      let now = 0;
+      const store = createMemoryStore(() => now);
+      for (const d of days) {
+        now = new Date(2026, 9, 20 + d, 12).getTime();
+        store.add('diary', { mood: 2 });
+      }
+      const user = userEvent.setup();
+      await render(<LayerView layer={layer} store={store} />);
+      await user.press(screen.getByRole('tab', { name: 'About' }));
+    }
+    const lay = async (width: number) =>
+      await fireEvent(screen.getByTestId('bars-mood'), 'layout', { nativeEvent: { layout: { width, height: 80 } } });
+
+    it('leaves an empty cell for each day without a record', async () => {
+      await chartOf([0, 3]);
+
+      expect(screen.getAllByLabelText(/^mood \d/)).toHaveLength(2);
+      expect(screen.getAllByLabelText('mood no data')).toHaveLength(2);
+    });
+
+    it('writes the date under the first and last bars once the chart has a width', async () => {
+      await chartOf([0, 3]);
+      await lay(300);
+
+      expect(screen.getByText('20.10')).toBeOnTheScreen();
+      expect(screen.getByText('23.10')).toBeOnTheScreen();
+    });
+
+    it('skips dates when the days are too close to read, keeping the first', async () => {
+      await chartOf(Array.from({ length: 30 }, (_, i) => i));
+      await lay(300);
+
+      expect(screen.getByText('20.10')).toBeOnTheScreen();
+      expect(screen.queryByText('21.10')).toBeNull();
+    });
+  });
+
   describe('a form that runs an action', () => {
     function actingForm(): UserLayer {
       const today = sampleLayer.screens.today!;

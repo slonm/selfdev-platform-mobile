@@ -5,6 +5,7 @@ import type { ActionContext, AppActions } from '../capabilities/actions';
 import { withComputed } from '../data/computed-store';
 import type { DataRecord, DataStore, FieldValue } from '../data/store';
 import type { UserLayer } from '../user-layer/document';
+import { layoutDays, type Point } from './chart-days';
 
 type Screen = UserLayer['screens'][string];
 type Node = Screen['body'][number];
@@ -522,6 +523,10 @@ function EditorButton({ label, onPress, danger }: { label: string; onPress: () =
 }
 
 const CHART_HEIGHT = 80;
+const BAR_MAX = 16;
+const BAR_GAP = 3;
+/** Room one date label needs, in dp: dates closer than this are thinned out. */
+const DATE_WIDTH = 46;
 
 function ChartView({ node, store, fields }: { node: NodeOf<'chart'>; store: DataStore; fields: Fields }) {
   const records = useCollection(store, node.collection);
@@ -542,22 +547,52 @@ function ChartView({ node, store, fields }: { node: NodeOf<'chart'>; store: Data
             <Text style={styles.label}>
               {[fields[field]?.label ?? field, fields[field]?.unit].filter(Boolean).join(', ')}
             </Text>
-            <View style={[styles.bars, { height: CHART_HEIGHT }]}>
-              {points.map((r) => {
-                const v = r.values[field] as number;
-                return (
-                  <View
-                    key={r.id}
-                    accessible
-                    accessibilityLabel={`${field} ${v}`}
-                    style={[styles.bar, { height: 2 + ((v - lo) / span) * (CHART_HEIGHT - 2) }]}
-                  />
-                );
-              })}
-            </View>
+            <DayBars
+              field={field}
+              points={points.map((r) => ({ id: r.id, t: r.createdAt, v: r.values[field] as number }))}
+              lo={lo}
+              span={span}
+            />
           </View>
         );
       })}
+    </View>
+  );
+}
+
+/** Bars in time order with an empty cell per day without data, and dates under them where there is room. */
+function DayBars({ field, points, lo, span }: { field: string; points: Point[]; lo: number; span: number }) {
+  const [width, setWidth] = useState(0);
+  const cells = layoutDays(points);
+  const pitch = Math.min(BAR_MAX + BAR_GAP, width / Math.max(cells.length, 1));
+  const step = pitch > 0 ? Math.ceil(DATE_WIDTH / pitch) : 0;
+  return (
+    <View>
+      <View
+        testID={`bars-${field}`}
+        onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+        style={[styles.bars, { height: CHART_HEIGHT }]}
+      >
+        {cells.map((c, i) =>
+          c.kind === 'bar' ? (
+            <View
+              key={c.id}
+              accessible
+              accessibilityLabel={`${field} ${c.v}`}
+              style={[styles.bar, { height: 2 + ((c.v - lo) / span) * (CHART_HEIGHT - 2) }]}
+            />
+          ) : (
+            <View key={`gap-${i}`} accessible accessibilityLabel={`${field} no data`} style={[styles.bar, styles.gap]} />
+          )
+        )}
+      </View>
+      <View style={styles.bars}>
+        {cells.map((c, i) => (
+          <View key={i} style={styles.dateCell}>
+            {step > 0 && c.label !== undefined && c.day % step === 0 && <Text style={styles.date}>{c.label}</Text>}
+          </View>
+        ))}
+      </View>
     </View>
   );
 }
@@ -613,8 +648,11 @@ const styles = StyleSheet.create({
   editor: { gap: 10, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#ddd' },
   editorButtons: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   editorButton: { minHeight: 40, paddingHorizontal: 14, borderRadius: 8, backgroundColor: ACCENT, alignItems: 'center', justifyContent: 'center' },
-  bars: { flexDirection: 'row', alignItems: 'flex-end', gap: 3 },
-  bar: { flex: 1, maxWidth: 16, backgroundColor: ACCENT, borderRadius: 2 },
+  bars: { flexDirection: 'row', alignItems: 'flex-end', gap: BAR_GAP },
+  bar: { flex: 1, maxWidth: BAR_MAX, backgroundColor: ACCENT, borderRadius: 2 },
+  gap: { height: 2, backgroundColor: '#c9d3e6' },
+  dateCell: { flex: 1, maxWidth: BAR_MAX, height: 14 },
+  date: { position: 'absolute', top: 2, left: (BAR_MAX - DATE_WIDTH) / 2, width: DATE_WIDTH, textAlign: 'center', fontSize: 9, color: '#6b7280' },
   tabs: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#ccc', backgroundColor: '#fff' },
   tab: { flex: 1, minHeight: 52, alignItems: 'center', justifyContent: 'center' },
   tabText: { fontSize: 14, color: '#666' },
