@@ -408,6 +408,26 @@ describe('LayerView', () => {
     const lay = async (width: number) =>
       await fireEvent(screen.getByTestId('bars-mood'), 'layout', { nativeEvent: { layout: { width, height: 80 } } });
 
+    it('lines the series of one chart up on the same days, empty where one has no value', async () => {
+      const layer: UserLayer = {
+        ...sampleLayer,
+        collections: { ...sampleLayer.collections, pair: { fields: { a: { type: 'number' }, b: { type: 'number' } } } },
+        screens: { ...sampleLayer.screens, about: { title: 'About', body: [{ type: 'chart', collection: 'pair', series: ['a', 'b'] }] } },
+      };
+      let now = new Date(2026, 9, 20, 12).getTime();
+      const store = createMemoryStore(() => now);
+      store.add('pair', { a: 1 });
+      now = new Date(2026, 9, 23, 12).getTime();
+      store.add('pair', { a: 1, b: 2 });
+      const user = userEvent.setup();
+      await render(<LayerView layer={layer} store={store} />);
+      await user.press(screen.getByRole('tab', { name: 'About' }));
+
+      expect(screen.getAllByLabelText('a no data')).toHaveLength(2);
+      expect(screen.getAllByLabelText('b no data')).toHaveLength(3);
+      expect(screen.getAllByLabelText('b 2')).toHaveLength(1);
+    });
+
     it('leaves an empty cell for each day without a record', async () => {
       await chartOf([0, 3]);
 

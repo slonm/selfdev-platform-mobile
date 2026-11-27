@@ -1,4 +1,4 @@
-import { layoutDays, type Point } from '../chart-days';
+import { layoutDays, spanOf, type Point } from '../chart-days';
 
 /** A point on 20 October 2026 plus `d` days, at hour `h` local time. */
 const p = (id: string, d: number, v: number, h = 12): Point => ({ id, t: new Date(2026, 9, 20 + d, h).getTime(), v });
@@ -50,11 +50,40 @@ describe('layoutDays', () => {
     expect(cells.map((c) => c.label)).toEqual(['30.10', '31.10', '01.11']);
   });
 
-  it('shows only the last 90 days that the data spans', () => {
+  it('shows the newest 90 days at most, dropping older points', () => {
     const cells = layoutDays([p('old', 0, 1), p('mid', 50, 2), p('new', 100, 3)]);
 
-    expect(cells[0]).toMatchObject({ kind: 'bar', id: 'mid' });
+    expect(cells).toHaveLength(90);
+    expect(cells.filter((c) => c.kind === 'bar').map((c) => (c.kind === 'bar' ? c.id : ''))).toEqual(['mid', 'new']);
     expect(cells.at(-1)).toMatchObject({ kind: 'bar', id: 'new' });
-    expect(cells).toHaveLength(51);
+  });
+});
+
+describe('a span shared by several series', () => {
+  it('has no span without points', () => {
+    expect(spanOf([])).toBeUndefined();
+  });
+
+  it('runs from the earliest day to the latest of all the points, newest 90 days at most', () => {
+    const [from, to] = spanOf([p('a', 2, 1), p('b', 6, 1)])!;
+
+    expect(to - from).toBe(4);
+    const [, toOld] = spanOf([p('old', 0, 1), p('new', 100, 1)])!;
+    const [fromOld] = spanOf([p('old', 0, 1), p('new', 100, 1)])!;
+    expect(toOld - fromOld).toBe(89);
+  });
+
+  it('pads a shorter series with empty cells on both sides so the days line up', () => {
+    const span = spanOf([p('x', 0, 1), p('y', 4, 1)]);
+    const cells = layoutDays([p('a', 2, 1)], span);
+
+    expect(cells.map((c) => c.kind)).toEqual(['gap', 'gap', 'bar', 'gap', 'gap']);
+    expect(cells.map((c) => c.label)).toEqual(['20.10', '21.10', '22.10', '23.10', '24.10']);
+  });
+
+  it('draws only empty cells for a series with no points inside the span', () => {
+    const cells = layoutDays([], spanOf([p('x', 0, 1), p('y', 2, 1)]));
+
+    expect(cells.map((c) => c.kind)).toEqual(['gap', 'gap', 'gap']);
   });
 });

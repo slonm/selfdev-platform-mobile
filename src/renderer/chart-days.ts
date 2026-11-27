@@ -18,22 +18,31 @@ const dateLabel = (day: number) => {
   return `${p2(d.getUTCDate())}.${p2(d.getUTCMonth() + 1)}`;
 };
 
+/** First and last local day number a chart covers. */
+export type Span = [from: number, to: number];
+
+/** The days from the earliest to the latest point, at most the newest MAX_DAYS; undefined without points. */
+export function spanOf(points: Point[]): Span | undefined {
+  if (points.length === 0) return undefined;
+  const days = points.map((pt) => dayNumber(pt.t));
+  const to = Math.max(...days);
+  return [Math.max(Math.min(...days), to - MAX_DAYS + 1), to];
+}
+
 /**
  * Lays points out left to right in time, one bar per point, with one empty dated cell for each calendar
- * day that has no point between the first and the last. The first cell of a day carries its date. Only
- * the newest MAX_DAYS days are kept.
+ * day of `span` that has no point. The first cell of a day carries its date. Series drawn together share
+ * one span so their days line up; by default the span is the points' own.
  */
-export function layoutDays(points: Point[]): Cell[] {
-  if (points.length === 0) return [];
+export function layoutDays(points: Point[], span: Span | undefined = spanOf(points)): Cell[] {
+  if (!span) return [];
+  const [from, to] = span;
   const sorted = points.map((pt) => ({ ...pt, n: dayNumber(pt.t) })).sort((a, b) => a.t - b.t);
-  const last = sorted[sorted.length - 1]!.n;
-  const kept = sorted.filter((pt) => pt.n > last - MAX_DAYS);
-  const first = kept[0]!.n;
   const cells: Cell[] = [];
-  for (let n = first; n <= last; n++) {
-    const ofDay = kept.filter((pt) => pt.n === n);
-    if (ofDay.length === 0) cells.push({ kind: 'gap', day: n - first, label: dateLabel(n) });
-    else ofDay.forEach((pt, i) => cells.push({ kind: 'bar', id: pt.id, v: pt.v, day: n - first, ...(i === 0 ? { label: dateLabel(n) } : {}) }));
+  for (let n = from; n <= to; n++) {
+    const ofDay = sorted.filter((pt) => pt.n === n);
+    if (ofDay.length === 0) cells.push({ kind: 'gap', day: n - from, label: dateLabel(n) });
+    else ofDay.forEach((pt, i) => cells.push({ kind: 'bar', id: pt.id, v: pt.v, day: n - from, ...(i === 0 ? { label: dateLabel(n) } : {}) }));
   }
   return cells;
 }

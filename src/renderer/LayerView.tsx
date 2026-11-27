@@ -5,7 +5,7 @@ import type { ActionContext, AppActions } from '../capabilities/actions';
 import { withComputed } from '../data/computed-store';
 import type { DataRecord, DataStore, FieldValue } from '../data/store';
 import type { UserLayer } from '../user-layer/document';
-import { layoutDays, type Point } from './chart-days';
+import { layoutDays, spanOf, type Point, type Span } from './chart-days';
 
 type Screen = UserLayer['screens'][string];
 type Node = Screen['body'][number];
@@ -530,6 +530,10 @@ const DATE_WIDTH = 46;
 
 function ChartView({ node, store, fields }: { node: NodeOf<'chart'>; store: DataStore; fields: Fields }) {
   const records = useCollection(store, node.collection);
+  const pointsOf = (field: string): Point[] =>
+    records.flatMap((r) => (typeof r.values[field] === 'number' ? [{ id: r.id, t: r.createdAt, v: r.values[field] as number }] : []));
+  // One span for every series of the chart, so the same day sits at the same place in each.
+  const days = spanOf(node.series.flatMap(pointsOf));
   return (
     <View style={styles.card}>
       {node.series.map((field) => {
@@ -549,7 +553,8 @@ function ChartView({ node, store, fields }: { node: NodeOf<'chart'>; store: Data
             </Text>
             <DayBars
               field={field}
-              points={points.map((r) => ({ id: r.id, t: r.createdAt, v: r.values[field] as number }))}
+              points={pointsOf(field)}
+              days={days}
               lo={lo}
               span={span}
             />
@@ -561,9 +566,9 @@ function ChartView({ node, store, fields }: { node: NodeOf<'chart'>; store: Data
 }
 
 /** Bars in time order with an empty cell per day without data, and dates under them where there is room. */
-function DayBars({ field, points, lo, span }: { field: string; points: Point[]; lo: number; span: number }) {
+function DayBars({ field, points, days, lo, span }: { field: string; points: Point[]; days: Span | undefined; lo: number; span: number }) {
   const [width, setWidth] = useState(0);
-  const cells = layoutDays(points);
+  const cells = layoutDays(points, days);
   const pitch = Math.min(BAR_MAX + BAR_GAP, width / Math.max(cells.length, 1));
   const step = pitch > 0 ? Math.ceil(DATE_WIDTH / pitch) : 0;
   return (
