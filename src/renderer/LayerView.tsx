@@ -340,7 +340,7 @@ function FormView({
 
 type ScaleInput = Extract<NodeOf<'form'>['fields'][number], { type: 'scale' }>;
 
-/** A row of buttons from `min` to `max`, each with its step word under the value when the scale has them. */
+/** A row of buttons from `min` to `max`, each with its step word and colour when the scale has them. */
 function ScaleButtons({
   input,
   def,
@@ -360,6 +360,8 @@ function ScaleButtons({
           const on = value === v;
           const word = input.stepLabels?.[v - input.min];
           const shown = valueText(v, def, false);
+          const color = input.stepColors?.[v - input.min];
+          const tint = color && { borderColor: color, backgroundColor: on ? color : `${color}26` };
           return (
             <Pressable
               key={v}
@@ -367,7 +369,7 @@ function ScaleButtons({
               accessibilityLabel={[input.label, shown, word].filter(Boolean).join(' ')}
               accessibilityState={{ selected: on }}
               onPress={() => onPick(v)}
-              style={[styles.step, on && styles.stepOn]}>
+              style={[styles.step, on && styles.stepOn, tint]}>
               <Text style={on ? styles.stepTextOn : styles.stepText}>{shown}</Text>
               {word !== undefined && <Text style={[styles.stepWord, on && styles.stepWordOn]}>{word}</Text>}
             </Pressable>
@@ -725,7 +727,7 @@ const styles = StyleSheet.create({
   stepOn: { backgroundColor: ACCENT, borderColor: ACCENT },
   stepText: { fontSize: 16, color: '#222' },
   stepTextOn: { fontSize: 16, color: '#fff', fontWeight: '600' },
-  stepWord: { fontSize: 10, lineHeight: 12, color: '#666', textAlign: 'center', paddingHorizontal: 2 },
+  stepWord: { fontSize: 10, lineHeight: 12, color: '#444', textAlign: 'center', paddingHorizontal: 2 },
   stepWordOn: { color: '#fff' },
   input: { minHeight: 44, borderRadius: 8, borderWidth: 1, borderColor: '#ccd', paddingHorizontal: 12, fontSize: 16 },
   inputMultiline: { minHeight: 88, textAlignVertical: 'top', paddingTop: 10 },

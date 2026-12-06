@@ -18,7 +18,8 @@ How to work:
   first ("requireAll"); use that when filling something in is the step before doing something.
 - Give fields a human label and, where it helps, a unit; for coded numbers (0/1, small scales)
   add valueLabels so buttons and lists show words instead of digits. A scale whose steps are
-  not self-evident gets stepLabels: one short word per step, shown under each button.
+  not self-evident gets stepLabels: one short word per step, shown under each button; stepColors
+  (#rrggbb, one per step) colour the buttons.
 - Derived numbers (averages, flags, scores) are computed collections: a collection with
   "compute": "<script>" and a script whose ES5 source defines function main(input). input is
   { collections: { <stored name>: [{ createdAt, values }] } }; return [{ createdAt, values }] with

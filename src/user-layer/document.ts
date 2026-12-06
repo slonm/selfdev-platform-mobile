@@ -54,11 +54,17 @@ const scaleSchema = z
     maxLabel: z.string().optional(),
     /** A short word under each button, from `min` to `max`: what that step means. */
     stepLabels: z.array(z.string()).optional(),
+    /** A colour per button, from `min` to `max` (#rrggbb): a light tint until picked, filled once picked. */
+    stepColors: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/, 'a colour is #rrggbb')).optional(),
   })
   .refine((s) => s.min < s.max, { path: ['max'], message: 'max must be greater than min' })
   .refine((s) => s.stepLabels === undefined || s.stepLabels.length === s.max - s.min + 1, {
     path: ['stepLabels'],
     message: 'stepLabels needs one word per step, from min to max',
+  })
+  .refine((s) => s.stepColors === undefined || s.stepColors.length === s.max - s.min + 1, {
+    path: ['stepColors'],
+    message: 'stepColors needs one colour per step, from min to max',
   })
   .refine((s) => s.max - s.min < MAX_SCALE_STEPS, {
     path: ['max'],

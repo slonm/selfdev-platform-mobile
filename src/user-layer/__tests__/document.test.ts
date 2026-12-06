@@ -303,6 +303,27 @@ describe('validateLayer', () => {
     expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'fields', 0, 'stepLabels']]);
   });
 
+  it('accepts a scale with a colour for every step', () => {
+    const layer = sampleLayer();
+    layer.screens.today.body[1].fields[0].stepColors = ['#1d4f91', '#3a78b8', '#4f7d4f', '#b0610f', '#a3271f'];
+
+    expect(validateLayer(layer).ok).toBe(true);
+  });
+
+  it('rejects step colours that do not match the steps one to one', () => {
+    const layer = sampleLayer();
+    layer.screens.today.body[1].fields[0].stepColors = ['#1d4f91', '#4f7d4f', '#a3271f'];
+
+    expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'fields', 0, 'stepColors']]);
+  });
+
+  it('rejects a step colour that is not a #rrggbb colour', () => {
+    const layer = sampleLayer();
+    layer.screens.today.body[1].fields[0].stepColors = ['blue', '#3a78b8', '#4f7d4f', '#b0610f', '#a3271f'];
+
+    expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'fields', 0, 'stepColors', 0]]);
+  });
+
   it('rejects a form with two inputs for the same field', () => {
     const layer = sampleLayer();
     layer.collections.diary.fields.energy = { type: 'number' };

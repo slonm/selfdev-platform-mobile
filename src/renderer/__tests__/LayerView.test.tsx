@@ -90,6 +90,41 @@ describe('LayerView', () => {
     expect(screen.getByRole('button', { name: 'Mood 2 high' })).toHaveTextContent('2high');
   });
 
+  describe('step colours', () => {
+    function coloured(): UserLayer {
+      const layer = structuredClone(sampleLayer);
+      const form = layer.screens.today!.body[1]!;
+      if (form.type !== 'form') throw new Error('the sample layer changed');
+      form.fields[0] = { type: 'scale', field: 'mood', label: 'Mood', min: 1, max: 3, stepColors: ['#1d4f91', '#5f6b73', '#a3271f'] };
+      return layer;
+    }
+
+    it('tints every step with its own colour until picked, then fills it', async () => {
+      const user = userEvent.setup();
+      await render(<LayerView layer={coloured()} store={createMemoryStore(() => 1)} />);
+
+      expect(screen.getByRole('button', { name: 'Mood 1' })).toHaveStyle({ borderColor: '#1d4f91', backgroundColor: '#1d4f9126' });
+      expect(screen.getByRole('button', { name: 'Mood 3' })).toHaveStyle({ borderColor: '#a3271f', backgroundColor: '#a3271f26' });
+
+      await user.press(screen.getByRole('button', { name: 'Mood 3' }));
+
+      expect(screen.getByRole('button', { name: 'Mood 3' })).toHaveStyle({ backgroundColor: '#a3271f' });
+      expect(screen.getByRole('button', { name: 'Mood 1' })).toHaveStyle({ backgroundColor: '#1d4f9126' });
+    });
+
+    it('shows the same colours in the editor of a saved record', async () => {
+      const store = createMemoryStore(() => 1);
+      store.add('diary', { mood: 2 });
+      const user = userEvent.setup();
+      await render(<LayerView layer={coloured()} store={store} />);
+      await user.press(screen.getByRole('button', { name: 'History' }));
+      await user.longPress(screen.getByTestId('list-row'));
+
+      expect(screen.getByRole('button', { name: 'Mood 2' })).toHaveStyle({ backgroundColor: '#5f6b73' });
+      expect(screen.getByRole('button', { name: 'Mood 3' })).toHaveStyle({ backgroundColor: '#a3271f26' });
+    });
+  });
+
   describe('opening a screen on request (a tapped reminder)', () => {
     const store = () => createMemoryStore(() => Date.UTC(2026, 9, 14, 21, 0));
 
