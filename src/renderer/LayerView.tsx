@@ -56,6 +56,7 @@ export function LayerView({
     if (Object.hasOwn(layer.screens, openScreen.id)) setStack([openScreen.id]);
   }
   const generation = layerGeneration(layer);
+  const scales = useMemo(() => scaleInputsOf(layer), [layer]);
   // Held here rather than in the node, so a run that finishes while another tab is open still reports.
   const [runs, setRuns] = useState<Record<string, RunState>>({});
   const runAction = async (key: string, name: string) => {
@@ -97,6 +98,7 @@ export function LayerView({
               navigate={navigate}
               run={{ state: runs[key], start: (name) => void runAction(key, name), label: runningLabel }}
               collections={layer.collections}
+              scales={scales}
               editLabels={editLabels}
             />
           );
@@ -134,6 +136,7 @@ function NodeView({
   navigate,
   run,
   collections,
+  scales,
   editLabels,
 }: {
   node: Node;
@@ -141,6 +144,7 @@ function NodeView({
   navigate: (id: string) => void;
   run: Run;
   collections: UserLayer['collections'];
+  scales: ScaleInputs;
   editLabels: EditLabels;
 }) {
   const fields = 'collection' in node ? (collections[node.collection]?.fields ?? {}) : {};
@@ -155,6 +159,7 @@ function NodeView({
           node={node}
           store={store}
           fields={fields}
+          scales={scales[node.collection] ?? {}}
           editable={collections[node.collection]?.compute === undefined}
           labels={editLabels}
         />
@@ -300,30 +305,13 @@ function FormView({
     <View style={styles.card}>
       {node.fields.map((input) =>
         input.type === 'scale' ? (
-          <View key={input.field} style={styles.field}>
-            <Text style={styles.label}>{input.label}</Text>
-            <View style={styles.scale}>
-              {range(input.min, input.max).map((v) => (
-                <Pressable
-                  key={v}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${input.label} ${valueText(v, fields[input.field], false)}`}
-                  accessibilityState={{ selected: values[input.field] === v }}
-                  onPress={() => set(input.field, v)}
-                  style={[styles.step, values[input.field] === v && styles.stepOn]}>
-                  <Text style={values[input.field] === v ? styles.stepTextOn : styles.stepText}>
-                    {valueText(v, fields[input.field], false)}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-            {(input.minLabel || input.maxLabel) && (
-              <View style={styles.scaleEnds}>
-                <Text style={styles.hint}>{input.minLabel}</Text>
-                <Text style={styles.hint}>{input.maxLabel}</Text>
-              </View>
-            )}
-          </View>
+          <ScaleButtons
+            key={input.field}
+            input={input}
+            def={fields[input.field]}
+            value={values[input.field]}
+            onPick={(v) => set(input.field, v)}
+          />
         ) : (
           <View key={input.field} style={styles.field}>
             <Text style={styles.label}>{input.label}</Text>
@@ -350,16 +338,92 @@ function FormView({
   );
 }
 
+type ScaleInput = Extract<NodeOf<'form'>['fields'][number], { type: 'scale' }>;
+
+/** A row of buttons from `min` to `max`, each with its step word under the value when the scale has them. */
+function ScaleButtons({
+  input,
+  def,
+  value,
+  onPick,
+}: {
+  input: ScaleInput;
+  def: Fields[string] | undefined;
+  value: FieldValue | undefined;
+  onPick: (v: number) => void;
+}) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{input.label}</Text>
+      <View style={styles.scale}>
+        {range(input.min, input.max).map((v) => {
+          const on = value === v;
+          const word = input.stepLabels?.[v - input.min];
+          const shown = valueText(v, def, false);
+          return (
+            <Pressable
+              key={v}
+              accessibilityRole="button"
+              accessibilityLabel={[input.label, shown, word].filter(Boolean).join(' ')}
+              accessibilityState={{ selected: on }}
+              onPress={() => onPick(v)}
+              style={[styles.step, on && styles.stepOn]}>
+              <Text style={on ? styles.stepTextOn : styles.stepText}>{shown}</Text>
+              {word !== undefined && <Text style={[styles.stepWord, on && styles.stepWordOn]}>{word}</Text>}
+            </Pressable>
+          );
+        })}
+      </View>
+      {(input.minLabel || input.maxLabel) && (
+        <View style={styles.scaleEnds}>
+          <Text style={styles.hint}>{input.minLabel}</Text>
+          <Text style={styles.hint}>{input.maxLabel}</Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** collection → field → the first form scale that asks it, so the record editor can offer the same buttons. */
+type ScaleInputs = Record<string, Record<string, ScaleInput>>;
+
+function scaleInputsOf(layer: UserLayer): ScaleInputs {
+  const out: ScaleInputs = {};
+  for (const s of Object.values(layer.screens)) {
+    for (const n of s.body) {
+      if (n.type !== 'form') continue;
+      const byField = (out[n.collection] ??= {});
+      for (const i of n.fields) if (i.type === 'scale') byField[i.field] ??= i;
+    }
+  }
+  return out;
+}
+
+/** Buttons over the value words of a coded number field that no form asks, e.g. a 0/1 flag. */
+function codedScale(field: string, def: Fields[string]): ScaleInput | undefined {
+  if (def.type !== 'number' || !def.valueLabels) return undefined;
+  const values = Object.keys(def.valueLabels).map(Number);
+  if (values.length < 2) return undefined;
+  return { type: 'scale', field, label: def.label ?? field, min: Math.min(...values), max: Math.max(...values) };
+}
+
+/** True when a stored value is absent or one of the scale's steps, so the buttons can show it. */
+function fitsScale(v: FieldValue | undefined, s: ScaleInput): boolean {
+  return v === undefined || (typeof v === 'number' && Number.isInteger(v) && v >= s.min && v <= s.max);
+}
+
 function ListView({
   node,
   store,
   fields,
+  scales,
   editable,
   labels,
 }: {
   node: NodeOf<'list'>;
   store: DataStore;
   fields: Fields;
+  scales: Record<string, ScaleInput>;
   editable: boolean;
   labels: EditLabels;
 }) {
@@ -376,6 +440,7 @@ function ListView({
               record={r}
               collection={node.collection}
               fields={fields}
+              scales={scales}
               store={store}
               labels={labels}
               onClose={() => setEditing(null)}
@@ -425,14 +490,16 @@ export const defaultEditLabels: EditLabels = {
 };
 
 /**
- * Edits one stored record in place (opened by a long press on its list row): every declared field
- * as text, empty meaning "no value"; fields the layer no longer declares are kept as they are.
- * Deleting asks first.
+ * Edits one stored record in place (opened by a long press on its list row): a field some form asks
+ * as a scale, or a coded field with value words, gets buttons when its value is one of the steps; every other
+ * declared field is text, empty meaning "no value"; fields the layer no longer declares are kept as
+ * they are. Deleting asks first.
  */
 function RecordEditor({
   record,
   collection,
   fields,
+  scales,
   store,
   labels,
   onClose,
@@ -440,6 +507,7 @@ function RecordEditor({
   record: DataRecord;
   collection: string;
   fields: Fields;
+  scales: Record<string, ScaleInput>;
   store: DataStore;
   labels: EditLabels;
   onClose: () => void;
@@ -474,6 +542,19 @@ function RecordEditor({
     <View style={styles.editor}>
       <Text style={styles.hint}>{formatTime(record.createdAt)}</Text>
       {declared.map(([f, def]) => {
+        const scale = def.type === 'number' ? (scales[f] ?? codedScale(f, def)) : undefined;
+        if (scale && fitsScale(record.values[f], scale)) {
+          const raw = text[f] ?? '';
+          return (
+            <ScaleButtons
+              key={f}
+              input={scale}
+              def={def}
+              value={raw === '' ? undefined : Number(raw)}
+              onPick={(v) => setText((old) => ({ ...old, [f]: String(v) }))}
+            />
+          );
+        }
         const name = def.label ?? f;
         const choices =
           'valueLabels' in def && def.valueLabels
@@ -644,6 +725,8 @@ const styles = StyleSheet.create({
   stepOn: { backgroundColor: ACCENT, borderColor: ACCENT },
   stepText: { fontSize: 16, color: '#222' },
   stepTextOn: { fontSize: 16, color: '#fff', fontWeight: '600' },
+  stepWord: { fontSize: 10, lineHeight: 12, color: '#666', textAlign: 'center', paddingHorizontal: 2 },
+  stepWordOn: { color: '#fff' },
   input: { minHeight: 44, borderRadius: 8, borderWidth: 1, borderColor: '#ccd', paddingHorizontal: 12, fontSize: 16 },
   inputMultiline: { minHeight: 88, textAlignVertical: 'top', paddingTop: 10 },
   button: { minHeight: 44, borderRadius: 8, backgroundColor: ACCENT, alignItems: 'center', justifyContent: 'center' },

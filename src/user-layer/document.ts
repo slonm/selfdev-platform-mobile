@@ -52,8 +52,14 @@ const scaleSchema = z
     max: z.number().int(),
     minLabel: z.string().optional(),
     maxLabel: z.string().optional(),
+    /** A short word under each button, from `min` to `max`: what that step means. */
+    stepLabels: z.array(z.string()).optional(),
   })
   .refine((s) => s.min < s.max, { path: ['max'], message: 'max must be greater than min' })
+  .refine((s) => s.stepLabels === undefined || s.stepLabels.length === s.max - s.min + 1, {
+    path: ['stepLabels'],
+    message: 'stepLabels needs one word per step, from min to max',
+  })
   .refine((s) => s.max - s.min < MAX_SCALE_STEPS, {
     path: ['max'],
     message: `a scale has at most ${MAX_SCALE_STEPS} steps`,

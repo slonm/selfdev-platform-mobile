@@ -289,6 +289,20 @@ describe('validateLayer', () => {
     expect(validateLayer(layer).ok).toBe(true);
   });
 
+  it('accepts a scale with a word for every step', () => {
+    const layer = sampleLayer();
+    layer.screens.today.body[1].fields[0].stepLabels = ['none', 'little', 'usual', 'more', 'much'];
+
+    expect(validateLayer(layer).ok).toBe(true);
+  });
+
+  it('rejects step words that do not match the steps one to one', () => {
+    const layer = sampleLayer();
+    layer.screens.today.body[1].fields[0].stepLabels = ['none', 'usual', 'much'];
+
+    expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'fields', 0, 'stepLabels']]);
+  });
+
   it('rejects a form with two inputs for the same field', () => {
     const layer = sampleLayer();
     layer.collections.diary.fields.energy = { type: 'number' };

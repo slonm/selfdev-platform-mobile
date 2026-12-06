@@ -63,6 +63,33 @@ describe('LayerView', () => {
     expect(store.list('diary')).toHaveLength(0);
   });
 
+  it('shows the word of every step under its button when the scale has step words', async () => {
+    const worded: UserLayer = {
+      ...sampleLayer,
+      screens: {
+        ...sampleLayer.screens,
+        about: {
+          title: 'About',
+          body: [
+            {
+              type: 'form',
+              collection: 'diary',
+              submitLabel: 'Save',
+              fields: [{ type: 'scale', field: 'mood', label: 'Mood', min: 0, max: 2, stepLabels: ['low', 'usual', 'high'] }],
+            },
+          ],
+        },
+      },
+    };
+    const user = userEvent.setup();
+    await render(<LayerView layer={worded} store={createMemoryStore(() => 1)} />);
+    await user.press(screen.getByRole('tab', { name: 'About' }));
+
+    expect(screen.getByRole('button', { name: 'Mood 0 low' })).toHaveTextContent('0low');
+    expect(screen.getByRole('button', { name: 'Mood 1 usual' })).toHaveTextContent('1usual');
+    expect(screen.getByRole('button', { name: 'Mood 2 high' })).toHaveTextContent('2high');
+  });
+
   describe('opening a screen on request (a tapped reminder)', () => {
     const store = () => createMemoryStore(() => Date.UTC(2026, 9, 14, 21, 0));
 
@@ -158,8 +185,58 @@ describe('LayerView', () => {
     it('opens an editor on a long press with every field of the record', async () => {
       await history();
 
-      expect(screen.getByLabelText('mood')).toHaveDisplayValue('3');
+      expect(screen.getByRole('button', { name: 'Mood 3' })).toBeSelected();
       expect(screen.getByLabelText('note')).toHaveDisplayValue('calm');
+    });
+
+    it('edits a field a form asks as a scale with the same buttons, not as typed text', async () => {
+      const { store, user } = await history();
+
+      expect(screen.queryByLabelText('mood')).toBeNull();
+      await user.press(screen.getByRole('button', { name: 'Mood 1' }));
+      await user.press(screen.getByRole('button', { name: 'Save' }));
+
+      expect(store.list('diary')[0]?.values.mood).toBe(1);
+    });
+
+    it('keeps a scale answer when its chosen step is pressed again', async () => {
+      const { store, user } = await history();
+
+      await user.press(screen.getByRole('button', { name: 'Mood 3' }));
+      await user.press(screen.getByRole('button', { name: 'Save' }));
+
+      expect(store.list('diary')[0]?.values.mood).toBe(3);
+    });
+
+    it('keeps a stored value that no step stands for editable as text', async () => {
+      const store = createMemoryStore(() => 1);
+      store.add('diary', { mood: 2.5 });
+      const user = userEvent.setup();
+      await render(<LayerView layer={sampleLayer} store={store} />);
+      await user.press(screen.getByRole('button', { name: 'History' }));
+      await user.longPress(screen.getByTestId('list-row'));
+
+      expect(screen.getByLabelText('mood')).toHaveDisplayValue('2.5');
+    });
+
+    it('offers a coded field that no form asks as buttons of its value words', async () => {
+      const coded: UserLayer = {
+        ...sampleLayer,
+        collections: {
+          diary: { fields: { ...sampleLayer.collections.diary!.fields, calm: { type: 'number', label: 'Calm', valueLabels: { '0': 'no', '1': 'yes' } } } },
+        },
+      };
+      const store = createMemoryStore(() => 1);
+      store.add('diary', { calm: 0 });
+      const user = userEvent.setup();
+      await render(<LayerView layer={coded} store={store} />);
+      await user.press(screen.getByRole('button', { name: 'History' }));
+      await user.longPress(screen.getByTestId('list-row'));
+
+      await user.press(screen.getByRole('button', { name: 'Calm yes' }));
+      await user.press(screen.getByRole('button', { name: 'Save' }));
+
+      expect(store.list('diary')[0]?.values.calm).toBe(1);
     });
 
     it('saves the changes, keeping fields the layer no longer declares', async () => {
@@ -186,22 +263,31 @@ describe('LayerView', () => {
     it('changes nothing on cancel', async () => {
       const { store, user } = await history();
 
-      await user.clear(screen.getByLabelText('mood'));
+      await user.press(screen.getByRole('button', { name: 'Mood 1' }));
       await user.press(screen.getByRole('button', { name: 'Cancel' }));
 
       expect(store.list('diary')[0]?.values.mood).toBe(3);
-      expect(screen.queryByLabelText('mood')).toBeNull();
+      expect(screen.queryByLabelText('note')).toBeNull();
     });
 
     it('refuses a number field that is not a number', async () => {
-      const { store, user } = await history();
+      const weighed: UserLayer = {
+        ...sampleLayer,
+        collections: { diary: { fields: { ...sampleLayer.collections.diary!.fields, weight: { type: 'number' } } } },
+      };
+      const store = createMemoryStore(() => 1);
+      store.add('diary', { weight: 70 });
+      const user = userEvent.setup();
+      await render(<LayerView layer={weighed} store={store} />);
+      await user.press(screen.getByRole('button', { name: 'History' }));
+      await user.longPress(screen.getByTestId('list-row'));
 
-      await user.clear(screen.getByLabelText('mood'));
-      await user.type(screen.getByLabelText('mood'), 'three');
+      await user.clear(screen.getByLabelText('weight'));
+      await user.type(screen.getByLabelText('weight'), 'seventy');
       await user.press(screen.getByRole('button', { name: 'Save' }));
 
-      expect(screen.getByText(/Not a number: mood/)).toBeOnTheScreen();
-      expect(store.list('diary')[0]?.values.mood).toBe(3);
+      expect(screen.getByText(/Not a number: weight/)).toBeOnTheScreen();
+      expect(store.list('diary')[0]?.values.weight).toBe(70);
     });
 
     it('does not offer editing records a script computes', async () => {
