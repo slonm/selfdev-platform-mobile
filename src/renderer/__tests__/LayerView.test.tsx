@@ -165,6 +165,16 @@ describe('LayerView', () => {
     expect(screen.getByRole('header', { name: 'Today' })).toBeOnTheScreen();
   });
 
+  it('opens another screen at its top, not scrolled as far as the screen it came from', async () => {
+    const { user } = await setup();
+    const before = screen.getByTestId('layer-scroll');
+
+    await user.press(screen.getByRole('button', { name: 'History' }));
+
+    // A new scroll view per screen: its offset starts at zero.
+    expect(screen.getByTestId('layer-scroll')).not.toBe(before);
+  });
+
   it('switches screens from the tab bar', async () => {
     const { user } = await setup();
 

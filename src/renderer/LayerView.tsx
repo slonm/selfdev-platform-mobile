@@ -86,7 +86,8 @@ export function LayerView({
           {current.title}
         </Text>
       </View>
-      <ScrollView testID="layer-scroll" contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+      {/* Keyed by screen: a screen opened from a button starts at its top, not at the last one's offset. */}
+      <ScrollView key={screenId} testID="layer-scroll" contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         {current.body.map((node, i) => {
           // A new layer remounts nodes, so form input made against the old one is dropped.
           const key = `${generation}-${screenId}-${i}`;
