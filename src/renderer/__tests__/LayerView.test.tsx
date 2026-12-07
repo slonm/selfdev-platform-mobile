@@ -103,13 +103,13 @@ describe('LayerView', () => {
       const user = userEvent.setup();
       await render(<LayerView layer={coloured()} store={createMemoryStore(() => 1)} />);
 
-      expect(screen.getByRole('button', { name: 'Mood 1' })).toHaveStyle({ borderColor: '#1d4f91', backgroundColor: '#1d4f9126' });
-      expect(screen.getByRole('button', { name: 'Mood 3' })).toHaveStyle({ borderColor: '#a3271f', backgroundColor: '#a3271f26' });
+      expect(screen.getByRole('button', { name: 'Mood 1' })).toHaveStyle({ borderColor: '#1d4f91', backgroundColor: '#1d4f914d' });
+      expect(screen.getByRole('button', { name: 'Mood 3' })).toHaveStyle({ borderColor: '#a3271f', backgroundColor: '#a3271f4d' });
 
       await user.press(screen.getByRole('button', { name: 'Mood 3' }));
 
       expect(screen.getByRole('button', { name: 'Mood 3' })).toHaveStyle({ backgroundColor: '#a3271f' });
-      expect(screen.getByRole('button', { name: 'Mood 1' })).toHaveStyle({ backgroundColor: '#1d4f9126' });
+      expect(screen.getByRole('button', { name: 'Mood 1' })).toHaveStyle({ backgroundColor: '#1d4f914d' });
     });
 
     it('shows the same colours in the editor of a saved record', async () => {
@@ -121,7 +121,7 @@ describe('LayerView', () => {
       await user.longPress(screen.getByTestId('list-row'));
 
       expect(screen.getByRole('button', { name: 'Mood 2' })).toHaveStyle({ backgroundColor: '#5f6b73' });
-      expect(screen.getByRole('button', { name: 'Mood 3' })).toHaveStyle({ backgroundColor: '#a3271f26' });
+      expect(screen.getByRole('button', { name: 'Mood 3' })).toHaveStyle({ backgroundColor: '#a3271f4d' });
     });
   });
 

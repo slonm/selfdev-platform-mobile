@@ -361,7 +361,7 @@ function ScaleButtons({
           const word = input.stepLabels?.[v - input.min];
           const shown = valueText(v, def, false);
           const color = input.stepColors?.[v - input.min];
-          const tint = color && { borderColor: color, backgroundColor: on ? color : `${color}26` };
+          const tint = color && { borderColor: color, backgroundColor: on ? color : `${color}4d` };
           return (
             <Pressable
               key={v}
