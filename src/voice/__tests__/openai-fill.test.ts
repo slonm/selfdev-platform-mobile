@@ -1,4 +1,4 @@
-import { createOpenAiFormFiller, type FillQuestion } from '../openai-fill';
+import { createGroqFormFiller, createOpenAiFormFiller, type FillQuestion } from '../openai-fill';
 import { InvalidVoiceKeyError, MissingVoiceKeyError } from '../openai-transcribe';
 
 type Sent = { url: string; headers: Record<string, string>; body: Record<string, unknown> };
@@ -46,9 +46,9 @@ describe('sorting one free answer into a form', () => {
           additionalProperties: false,
           required: ['mood', 'energy', 'note'],
           properties: {
-            mood: { type: ['integer', 'null'], description: 'Mood: from -3 (low) to 3 (high)' },
-            energy: { type: ['integer', 'null'], description: 'Energy: 0 none, 1 some, 2 lots' },
-            note: { type: ['string', 'null'], description: 'What happened' },
+            mood: { anyOf: [{ type: 'integer' }, { type: 'null' }], description: 'Mood: from -3 (low) to 3 (high)' },
+            energy: { anyOf: [{ type: 'integer' }, { type: 'null' }], description: 'Energy: 0 none, 1 some, 2 lots' },
+            note: { anyOf: [{ type: 'string' }, { type: 'null' }], description: 'What happened' },
           },
         },
       },
@@ -95,5 +95,47 @@ describe('sorting one free answer into a form', () => {
     await expect(setup({ status: 'completed', output: [] }).fill('…', questions)).rejects.toThrow('OpenAI gave no answers');
     const refused = { status: 'completed', output: [{ type: 'message', content: [{ type: 'refusal', refusal: 'No.' }] }] };
     await expect(setup(refused).fill('…', questions)).rejects.toThrow('OpenAI gave no answers');
+  });
+});
+
+describe('sorting through Groq', () => {
+  function groq(reply: unknown, status = 200) {
+    const sent: Sent[] = [];
+    const fill = createGroqFormFiller({
+      getKey: async () => 'gsk-test',
+      fetch: async (url, init) => {
+        sent.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+        return { ok: status < 300, status, json: async () => reply };
+      },
+    });
+    return { fill, sent };
+  }
+  const chat = (answers: unknown) => ({ choices: [{ message: { role: 'assistant', content: JSON.stringify(answers) } }] });
+
+  it('asks the chat completions endpoint for strict JSON, with the same schema and little reasoning', async () => {
+    const { fill, sent } = groq(chat({ mood: 1, energy: null, note: 'walked' }));
+
+    expect(await fill('Walked, fine.', questions)).toEqual({ mood: 1, note: 'walked' });
+    expect(sent[0]!.url).toBe('https://api.groq.com/openai/v1/chat/completions');
+    expect(sent[0]!.headers).toMatchObject({ Authorization: 'Bearer gsk-test' });
+    expect(sent[0]!.body).toMatchObject({
+      model: 'openai/gpt-oss-120b',
+      reasoning_effort: 'low',
+      messages: [{ role: 'system' }, { role: 'user', content: 'Walked, fine.' }],
+    });
+    expect(sent[0]!.body.response_format).toEqual({
+      type: 'json_schema',
+      json_schema: { name: 'answers', strict: true, schema: (sent[0]!.body.response_format as { json_schema: { schema: unknown } }).json_schema.schema },
+    });
+    expect((sent[0]!.body.response_format as { json_schema: { schema: { properties: unknown } } }).json_schema.schema.properties).toMatchObject({
+      mood: { anyOf: [{ type: 'integer' }, { type: 'null' }] },
+      note: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+    });
+  });
+
+  it('names Groq in its errors, and reports an answer that is not JSON', async () => {
+    await expect(groq({ error: { message: 'Invalid API Key' } }, 401).fill('…', questions)).rejects.toBeInstanceOf(InvalidVoiceKeyError);
+    await expect(groq({ error: { message: 'Rate limit reached' } }, 429).fill('…', questions)).rejects.toThrow('Groq 429: Rate limit reached');
+    await expect(groq({ choices: [{ message: { content: null, refusal: 'No.' } }] }).fill('…', questions)).rejects.toThrow('Groq gave no answers');
   });
 });

@@ -15,6 +15,8 @@ export type VoiceRecording = {
   useRecorder: () => VoiceRecorder;
   discard(uri: string): Promise<void>;
   languages?: string[];
+  /** Who transcribes and sorts: OpenAI (default, sharing the agent's key) or Groq (its own key). */
+  service?: 'openai' | 'groq';
 };
 
 /**

@@ -113,3 +113,16 @@ text is kept in the record, its recordings in its `audioField`. Key and model ar
 agent's while it uses OpenAI.
 **Consequences.** Sorting is per form, never across forms. The text goes to OpenAI only on the
 person's tap. Without the app's voice input the field is plain text.
+
+## 2026-12-08 — Groq as an alternative dictation and sorting service
+
+**Context.** The first app's owner wants dictation and form sorting on Groq's free tier; the agent
+stays on OpenAI.
+**Decision.** Accepted (user). `VoiceRecording.service: 'groq'` sends transcription to Groq's
+Whisper (`whisper-large-v3`, told the first spoken language) and sorting to Groq's chat completions
+(`openai/gpt-oss-120b`, strict JSON schema, low reasoning effort), with Groq's own key
+(`groq-api-key`), asked for under the field as OpenAI's is. Without it nothing changes: OpenAI,
+sharing the agent's key.
+**Consequences.** Two keys when the agent uses OpenAI. Groq's free tier is rate-limited (about
+2 000 transcriptions and 1 000 sortings a day, 8 000 tokens a minute for sorting); a 429 shows
+Groq's own message. Groq does not retain inference requests by default.

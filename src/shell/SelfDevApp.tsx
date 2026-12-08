@@ -14,8 +14,8 @@ import { adoptDefaultLayer } from '../user-layer/adopt-default';
 import type { Reminder, UserLayer } from '../user-layer/document';
 import { accept, discard, launchStarted, launchSucceeded, rendered, undo, type History } from '../user-layer/history';
 import { restoreHistory } from '../user-layer/restore';
-import { createOpenAiFormFiller } from '../voice/openai-fill';
-import { createOpenAiTranscriber } from '../voice/openai-transcribe';
+import { createGroqFormFiller, createOpenAiFormFiller } from '../voice/openai-fill';
+import { createGroqTranscriber, createOpenAiTranscriber } from '../voice/openai-transcribe';
 import type { VoiceInput, VoiceRecording } from '../voice/voice';
 
 /** Which model service the agent uses; the API key is kept separately in secret storage. */
@@ -112,6 +112,7 @@ export const defaultStrings = {
   transcribeAgain: 'Transcribe again',
   voiceKey: 'OpenAI API key for transcription',
   voiceKeySave: 'Save key',
+  groqKey: 'Groq API key',
   sortIntoQuestions: 'Sort into questions',
   sorting: 'Sorting…',
 };
@@ -127,6 +128,7 @@ const SETTINGS_KEY = 'ai-settings';
 const SECRET_KEY = 'ai-api-key';
 /** OpenAI key for dictation while the agent uses another service. */
 const VOICE_KEY = 'openai-api-key';
+const GROQ_KEY = 'groq-api-key';
 const DEFAULT_MODELS: Record<AiSettings['provider'], string> = {
   anthropic: 'claude-sonnet-5-5',
   foundry: 'claude-sonnet-5-5',
@@ -399,7 +401,7 @@ export function SelfDevApp({
                   stop: strings.dictateStop,
                   transcribing: strings.transcribing,
                   retry: strings.transcribeAgain,
-                  keyPrompt: strings.voiceKey,
+                  keyPrompt: services.voice?.service === 'groq' ? strings.groqKey : strings.voiceKey,
                   keySave: strings.voiceKeySave,
                   sort: strings.sortIntoQuestions,
                   sorting: strings.sorting,
@@ -425,9 +427,10 @@ async function loadAi(kv: KeyValue, secrets: SecretStore, fixed: AiSettings | un
 }
 
 /**
- * Dictation transcribed, and free answers sorted into forms, by OpenAI. While the agent uses OpenAI
- * both share the agent's key and model, and a key entered under a text input becomes the agent's key
- * too; otherwise they keep their own key and OpenAI's default model.
+ * Dictation transcribed, and free answers sorted into forms, by the app's chosen service. Groq keeps
+ * its own key. With OpenAI, while the agent uses OpenAI both share the agent's key and model, and a
+ * key entered under a text input becomes the agent's key too; otherwise they keep their own key and
+ * OpenAI's default model.
  */
 function withTranscription(recording: VoiceRecording, kv: KeyValue, secrets: SecretStore, fixed: AiSettings | undefined): VoiceInput {
   const openAiAgent = async () => {
@@ -438,6 +441,15 @@ function withTranscription(recording: VoiceRecording, kv: KeyValue, secrets: Sec
     const agent = await openAiAgent();
     return agent ? agent.key : secrets.get(VOICE_KEY);
   };
+  if (recording.service === 'groq') {
+    const getGroqKey = () => secrets.get(GROQ_KEY);
+    return {
+      ...recording,
+      transcribe: createGroqTranscriber({ getKey: getGroqKey, fetch: (url, init) => fetch(url, init as RequestInit), languages: recording.languages }),
+      fill: createGroqFormFiller({ getKey: getGroqKey, fetch: (url, init) => fetch(url, init) }),
+      saveKey: (key) => secrets.set(GROQ_KEY, key),
+    };
+  }
   return {
     ...recording,
     transcribe: createOpenAiTranscriber({

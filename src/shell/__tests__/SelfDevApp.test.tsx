@@ -71,6 +71,28 @@ const dictated: UserLayer = {
   },
 };
 
+const storied: UserLayer = {
+  ...dictated,
+  collections: { diary: { fields: { ...dictated.collections.diary!.fields, story: { type: 'text' } } } },
+  screens: {
+    ...dictated.screens,
+    today: {
+      title: 'Today',
+      body: [
+        {
+          type: 'form',
+          collection: 'diary',
+          submitLabel: 'Save',
+          fields: [
+            { type: 'textInput', field: 'story', label: 'Story', fillsForm: true },
+            { type: 'textInput', field: 'note', label: 'Note' },
+          ],
+        },
+      ],
+    },
+  },
+};
+
 function recording(): VoiceRecording {
   const recorder = { start: async () => {}, stop: async () => 'file:///audio/1.m4a', cancel: async () => {} };
   return { useRecorder: () => recorder, discard: async () => {} };
@@ -637,27 +659,6 @@ describe('SelfDevApp', () => {
     });
 
     it("sorts one free answer into the form with the chat's OpenAI key and model", async () => {
-      const storied: UserLayer = {
-        ...dictated,
-        collections: { diary: { fields: { ...dictated.collections.diary!.fields, story: { type: 'text' } } } },
-        screens: {
-          ...dictated.screens,
-          today: {
-            title: 'Today',
-            body: [
-              {
-                type: 'form',
-                collection: 'diary',
-                submitLabel: 'Save',
-                fields: [
-                  { type: 'textInput', field: 'story', label: 'Story', fillsForm: true },
-                  { type: 'textInput', field: 'note', label: 'Note' },
-                ],
-              },
-            ],
-          },
-        },
-      };
       const answer = { status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: '{"note":"walked"}' }] }] };
       fetchSpy.mockResolvedValue({ ok: true, status: 200, json: async () => answer } as unknown as Response);
       const db = nodeSqlite();
@@ -710,6 +711,47 @@ describe('SelfDevApp', () => {
 
     expect(s.secrets.get('ai-api-key')).toBe('sk-ant');
     expect(sentKey(fetchSpy)).toBe('Bearer sk-voice');
+    fetchSpy.mockRestore();
+  });
+
+  it("transcribes through Groq with Groq's own key when the app chooses it, even while the chat uses OpenAI", async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue(transcribed('walked'));
+    const db = nodeSqlite();
+    await (await openKeyValue(db)).set('ai-settings', { provider: 'openai', model: 'gpt-6.2-sol' });
+    const s = services(db);
+    s.secrets.set('ai-api-key', 'sk-open');
+    s.services.voice = { ...recording(), service: 'groq' };
+    const user = userEvent.setup();
+    await render(<SelfDevApp defaultLayer={dictated} services={s.services} />);
+
+    await user.press(await screen.findByRole('button', { name: 'Dictate: Note' }));
+    await user.press(screen.getByRole('button', { name: 'Stop: Note' }));
+    await user.type(await screen.findByLabelText('Groq API key'), 'gsk-new');
+    await user.press(screen.getByRole('button', { name: 'Save key' }));
+    await waitFor(() => expect(screen.getByLabelText('Note').props.value).toBe('walked'));
+
+    expect(fetchSpy.mock.calls.at(-1)![0]).toBe('https://api.groq.com/openai/v1/audio/transcriptions');
+    expect(sentKey(fetchSpy)).toBe('Bearer gsk-new');
+    expect(s.secrets.get('groq-api-key')).toBe('gsk-new');
+    expect(s.secrets.get('ai-api-key')).toBe('sk-open');
+    fetchSpy.mockRestore();
+  });
+
+  it("sorts a free answer through Groq with Groq's key when the app chooses it", async () => {
+    const answer = { choices: [{ message: { content: '{"note":"walked"}' } }] };
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true, status: 200, json: async () => answer } as unknown as Response);
+    const s = services(nodeSqlite());
+    s.secrets.set('groq-api-key', 'gsk-1');
+    s.services.voice = { ...recording(), service: 'groq' };
+    const user = userEvent.setup();
+    await render(<SelfDevApp defaultLayer={storied} services={s.services} />);
+
+    await user.type(await screen.findByLabelText('Story'), 'Went for a walk.');
+    await user.press(screen.getByRole('button', { name: 'Sort into questions: Story' }));
+
+    await waitFor(() => expect(screen.getByLabelText('Note').props.value).toBe('walked'));
+    expect(fetchSpy.mock.calls.at(-1)![0]).toBe('https://api.groq.com/openai/v1/chat/completions');
+    expect(sentKey(fetchSpy)).toBe('Bearer gsk-1');
     fetchSpy.mockRestore();
   });
 

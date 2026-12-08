@@ -1,4 +1,4 @@
-import { createOpenAiTranscriber, InvalidVoiceKeyError, MissingVoiceKeyError } from '../openai-transcribe';
+import { createGroqTranscriber, createOpenAiTranscriber, InvalidVoiceKeyError, MissingVoiceKeyError } from '../openai-transcribe';
 
 type Sent = { url: string; method: string; headers: Record<string, string>; parts: [string, unknown][] };
 
@@ -96,5 +96,46 @@ describe('createOpenAiTranscriber', () => {
 
     await expect(transcribe('file:///a.m4a')).rejects.toThrow('OpenAI did not answer in time');
     expect(signal?.aborted).toBe(true);
+  });
+});
+
+describe('createGroqTranscriber', () => {
+  function groq(opts: { status?: number; reply?: unknown; languages?: string[] } = {}) {
+    const sent: Sent[] = [];
+    const transcribe = createGroqTranscriber({
+      getKey: async () => 'gsk-test',
+      languages: opts.languages,
+      form: () => {
+        const parts: [string, unknown][] = [];
+        return { parts, append: (name: string, value: unknown) => void parts.push([name, value]) };
+      },
+      fetch: async (url, init) => {
+        sent.push({ url, method: init.method, headers: init.headers, parts: (init.body as unknown as { parts: [string, unknown][] }).parts });
+        const status = opts.status ?? 200;
+        return { ok: status < 300, status, json: async () => opts.reply ?? { text: ' Гулял. ' } };
+      },
+    });
+    return { sent, transcribe };
+  }
+
+  it("sends the recording to Groq's Whisper with the key, naming the first spoken language", async () => {
+    const { sent, transcribe } = groq({ languages: ['ru', 'uk'] });
+
+    expect(await transcribe('file:///data/audio/1.m4a')).toBe('Гулял.');
+    expect(sent[0]).toMatchObject({ url: 'https://api.groq.com/openai/v1/audio/transcriptions', headers: { Authorization: 'Bearer gsk-test' } });
+    expect(sent[0]!.parts).toEqual([
+      ['file', { uri: 'file:///data/audio/1.m4a', name: '1.m4a', type: 'audio/m4a' }],
+      ['model', 'whisper-large-v3'],
+      ['language', 'ru'],
+    ]);
+  });
+
+  it('names Groq in its errors, and asks for a new key when Groq refuses it', async () => {
+    await expect(groq({ status: 401, reply: { error: { message: 'Invalid API Key' } } }).transcribe('file:///a.m4a')).rejects.toEqual(
+      new InvalidVoiceKeyError('Groq 401: Invalid API Key')
+    );
+    await expect(groq({ status: 429, reply: { error: { message: 'Rate limit reached' } } }).transcribe('file:///a.m4a')).rejects.toThrow(
+      'Groq 429: Rate limit reached'
+    );
   });
 });
