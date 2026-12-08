@@ -165,6 +165,16 @@ describe('LayerView', () => {
     expect(screen.getByRole('header', { name: 'Today' })).toBeOnTheScreen();
   });
 
+  it('goes back from a tap anywhere on the header, not only on the small arrow', async () => {
+    const { user } = await setup();
+    await user.press(screen.getByRole('button', { name: 'History' }));
+
+    expect(screen.getByRole('button', { name: 'Back' })).toHaveStyle({ minHeight: 48 });
+    await user.press(screen.getByRole('header', { name: 'History' }));
+
+    expect(screen.getByRole('header', { name: 'Today' })).toBeOnTheScreen();
+  });
+
   it('opens another screen at its top, not scrolled as far as the screen it came from', async () => {
     const { user } = await setup();
     const before = screen.getByTestId('layer-scroll');

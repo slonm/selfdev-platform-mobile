@@ -76,16 +76,26 @@ export function LayerView({
 
   return (
     <View style={styles.root}>
-      <View style={styles.header}>
-        {stack.length > 0 && (
-          <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => setStack(stack.slice(0, -1))}>
-            <Text style={styles.back}>‹</Text>
-          </Pressable>
-        )}
-        <Text accessibilityRole="header" style={styles.title}>
-          {current.title}
-        </Text>
-      </View>
+      {stack.length > 0 ? (
+        // The whole row goes back: the arrow alone is too small a target for a thumb.
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+          onPress={() => setStack(stack.slice(0, -1))}
+          style={({ pressed }) => [styles.header, styles.backRow, pressed && styles.backPressed]}
+        >
+          <Text style={styles.back}>‹</Text>
+          <Text accessibilityRole="header" style={styles.title}>
+            {current.title}
+          </Text>
+        </Pressable>
+      ) : (
+        <View style={styles.header}>
+          <Text accessibilityRole="header" style={styles.title}>
+            {current.title}
+          </Text>
+        </View>
+      )}
       {/* Keyed by screen: a screen opened from a button starts at its top, not at the last one's offset. */}
       <ScrollView key={screenId} testID="layer-scroll" contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         {current.body.map((node, i) => {
@@ -717,6 +727,8 @@ const ACCENT = '#2f6fdf';
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#f6f7f9' },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12 },
+  backRow: { minHeight: 48 },
+  backPressed: { backgroundColor: '#e6ebf3' },
   back: { fontSize: 28, color: ACCENT },
   title: { fontSize: 22, fontWeight: '600', color: '#111' },
   body: { padding: 16, gap: 12 },
