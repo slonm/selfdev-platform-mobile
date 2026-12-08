@@ -48,6 +48,32 @@ describe('exportCsv', () => {
     expect(exportCsv(createMemoryStore(), layer).map((f) => f.name)).toEqual(['diary.csv', 'empty.csv', 'fields.csv']);
   });
 
+  it('gives a field named like an export column its own name, so no CSV repeats a column', () => {
+    const clash = {
+      ...layer,
+      collections: { log: { fields: { time: { type: 'text' }, time_: { type: 'text' } } } },
+    } as UserLayer;
+    const store = createMemoryStore(() => at);
+    store.add('log', { time: '22.10 21:00', time_: 'x', createdAt: 5 });
+
+    const files = exportCsv(store, clash);
+
+    expect(files.find((f) => f.name === 'log.csv')?.text).toBe(
+      `${BOM}time,createdAt,time__,time_,createdAt_\n2026-10-22 21:05,${at},22.10 21:00,x,5\n`
+    );
+    expect(files.find((f) => f.name === 'fields.csv')?.text).toBe(
+      `${BOM}collection,field,type,label,unit,valueLabels\nlog,time__,text,,,\nlog,time_,text,,,\n`
+    );
+  });
+
+  it('leaves the cell empty when a record lacks a field named like an Object method', () => {
+    const odd = { ...layer, collections: { log: { fields: { constructor: { type: 'text' } } } } } as UserLayer;
+    const store = createMemoryStore(() => at);
+    store.add('log', {});
+
+    expect(exportCsv(store, odd).find((f) => f.name === 'log.csv')?.text).toBe(`${BOM}time,createdAt,constructor\n2026-10-22 21:05,${at},\n`);
+  });
+
   it('describes every field in fields.csv: label, unit and value labels', () => {
     const fields = exportCsv(createMemoryStore(), layer).find((f) => f.name === 'fields.csv')?.text;
 

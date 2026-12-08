@@ -22,27 +22,49 @@ function localTime(t: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+const OWN_COLUMNS = ['time', 'createdAt'];
+
+/** Column name per field: a field named like an export column gets `_` appended until unique. */
+function columnNames(fields: string[]): Map<string, string> {
+  const taken = new Set([...OWN_COLUMNS, ...fields]);
+  return new Map(
+    fields.map((f) => {
+      if (!OWN_COLUMNS.includes(f)) return [f, f];
+      let c = `${f}_`;
+      while (taken.has(c)) c += '_';
+      taken.add(c);
+      return [f, c];
+    })
+  );
+}
+
 /**
  * The data as CSV for analysis elsewhere: one `<collection>.csv` per collection of the layer
  * (computed ones too, when `store` computes them) with `time` (local), `createdAt` (epoch ms), the
  * declared fields in layer order and then any other field a record still carries; and `fields.csv`
  * naming each declared field (label, unit, value labels as `value=label` separated by `;`).
+ * Column names are unique: a field called `time` or `createdAt` is exported as `time_` /
+ * `createdAt_` (more `_` if that is taken too), and `fields.csv` uses the same name.
  */
 export function exportCsv(store: DataStore, layer: UserLayer): ExportFile[] {
-  const files = Object.entries(layer.collections).map(([name, def]) => {
+  const named = Object.entries(layer.collections).map(([name, def]) => {
     const records = store.list(name);
     const declared = Object.keys(def.fields);
     const extra = [...new Set(records.flatMap((r) => Object.keys(r.values)))].filter((k) => !declared.includes(k)).sort();
-    const columns = [...declared, ...extra];
-    return {
-      name: `${name}.csv`,
-      text: csv([['time', 'createdAt', ...columns], ...records.map((r) => [localTime(r.createdAt), r.createdAt, ...columns.map((c) => r.values[c])])]),
-    };
+    const fields = [...declared, ...extra];
+    return { name, def, records, fields, column: columnNames(fields) };
   });
-  const dictionary = Object.entries(layer.collections).flatMap(([name, def]) =>
+  const files = named.map(({ name, records, fields, column }) => ({
+    name: `${name}.csv`,
+    text: csv([
+      [...OWN_COLUMNS, ...fields.map((f) => column.get(f))],
+      ...records.map((r) => [localTime(r.createdAt), r.createdAt, ...fields.map((f) => (Object.hasOwn(r.values, f) ? r.values[f] : undefined))]),
+    ]),
+  }));
+  const dictionary = named.flatMap(({ name, def, column }) =>
     Object.entries(def.fields).map(([field, f]) => [
       name,
-      field,
+      column.get(field),
       f.type,
       f.label,
       f.unit,

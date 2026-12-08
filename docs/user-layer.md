@@ -59,8 +59,9 @@ foreground through `PlatformServices.onForeground` (AppState in the Expo service
 Every action gets an `ActionContext`: the store, the layer being shown, and — when the services
 provide it — `snapshotDatabase()`, a consistent copy of the whole SQLite database in a fresh file
 (VACUUM INTO, `snapshotInto`). With `exportCsv(store, layer)` (one CSV per collection with local
-time, epoch ms and every field, plus `fields.csv` naming them) an app can back up or export its
-data anywhere without the platform knowing the destination.
+time, epoch ms and every field, plus `fields.csv` naming them; a field called `time` or
+`createdAt` becomes column `time_` / `createdAt_`, so no CSV repeats a column name) an app can back
+up or export its data anywhere without the platform knowing the destination.
 
 A reminder with skipIfRecorded is left out on a day when `collection` already got a record within
 `withinHours` before it (the diary reminder after the diary is filled in). Android cannot drop one
