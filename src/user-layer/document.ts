@@ -121,6 +121,8 @@ const nodeSchema = z.discriminatedUnion('type', [
     collection: z.string(),
     /** Number fields plotted against record time. */
     series: z.array(z.string()).min(1),
+    /** Shows only this many newest calendar days (default 90), e.g. 7 for hourly records. */
+    days: z.int().positive().optional(),
     ...common,
   }),
   z.strictObject({ type: z.literal('button'), label: z.string(), navigate: z.string(), ...common }),

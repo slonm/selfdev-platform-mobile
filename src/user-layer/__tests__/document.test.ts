@@ -156,6 +156,15 @@ describe('validateLayer', () => {
     expect(errorPaths(layer)).toEqual([['screens', 'history', 'body', 1, 'limit']]);
   });
 
+  it('accepts a chart limited to its newest days and rejects a count that is not a positive whole number', () => {
+    const layer = sampleLayer();
+    layer.screens.history.body[0].days = 7;
+    expect(errorPaths(layer)).toEqual([]);
+
+    layer.screens.history.body[0].days = 0;
+    expect(errorPaths(layer)).toEqual([['screens', 'history', 'body', 0, 'days']]);
+  });
+
   it('accepts a node shown only while a record of one collection is newer than any of another', () => {
     const layer = sampleLayer();
     layer.screens.history.body[1].showIf = { newer: 'diary', than: 'diary', withinHours: 18 };

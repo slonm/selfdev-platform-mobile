@@ -73,6 +73,14 @@ describe('a span shared by several series', () => {
     expect(toOld - fromOld).toBe(89);
   });
 
+  it('covers only the newest days asked for', () => {
+    const points = [p('a', 0, 1), p('b', 5, 1), p('c', 9, 1)];
+    const cells = layoutDays(points, spanOf(points, 7));
+
+    expect(cells).toHaveLength(7);
+    expect(cells.flatMap((c) => (c.kind === 'bar' ? [c.id] : []))).toEqual(['b', 'c']);
+  });
+
   it('pads a shorter series with empty cells on both sides so the days line up', () => {
     const span = spanOf([p('x', 0, 1), p('y', 4, 1)]);
     const cells = layoutDays([p('a', 2, 1)], span);

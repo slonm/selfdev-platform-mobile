@@ -5,7 +5,7 @@ import type { ActionContext, AppActions } from '../capabilities/actions';
 import { withComputed } from '../data/computed-store';
 import type { DataRecord, DataStore, FieldValue } from '../data/store';
 import type { UserLayer } from '../user-layer/document';
-import { layoutDays, spanOf, type Point, type Span } from './chart-days';
+import { layoutDays, spanOf, type Cell, type Point, type Span } from './chart-days';
 
 type Screen = UserLayer['screens'][string];
 type Node = Screen['body'][number];
@@ -609,6 +609,8 @@ function EditorButton({ label, onPress, danger }: { label: string; onPress: () =
 const CHART_HEIGHT = 80;
 const BAR_MAX = 16;
 const BAR_GAP = 3;
+/** Below this many dp per bar the bars touch, with no gap between them. */
+const MIN_PITCH = 6;
 /** Room one date label needs, in dp: dates closer than this are thinned out. */
 const DATE_WIDTH = 46;
 
@@ -617,31 +619,16 @@ function ChartView({ node, store, fields }: { node: NodeOf<'chart'>; store: Data
   const pointsOf = (field: string): Point[] =>
     records.flatMap((r) => (typeof r.values[field] === 'number' ? [{ id: r.id, t: r.createdAt, v: r.values[field] as number }] : []));
   // One span for every series of the chart, so the same day sits at the same place in each.
-  const days = spanOf(node.series.flatMap(pointsOf));
+  const days = spanOf(node.series.flatMap(pointsOf), node.days);
   return (
     <View style={styles.card}>
       {node.series.map((field) => {
-        const points = records.filter((r) => typeof r.values[field] === 'number');
-        // Bars grow from the lowest value (or zero), so negatives stay distinguishable.
-        let lo = 0;
-        let hi = 0;
-        for (const r of points) {
-          lo = Math.min(lo, r.values[field] as number);
-          hi = Math.max(hi, r.values[field] as number);
-        }
-        const span = hi - lo || 1;
         return (
           <View key={field} style={styles.field}>
             <Text style={styles.label}>
               {[fields[field]?.label ?? field, fields[field]?.unit].filter(Boolean).join(', ')}
             </Text>
-            <DayBars
-              field={field}
-              points={pointsOf(field)}
-              days={days}
-              lo={lo}
-              span={span}
-            />
+            <DayBars field={field} points={pointsOf(field)} days={days} />
           </View>
         );
       })}
@@ -650,17 +637,23 @@ function ChartView({ node, store, fields }: { node: NodeOf<'chart'>; store: Data
 }
 
 /** Bars in time order with an empty cell per day without data, and dates under them where there is room. */
-function DayBars({ field, points, days, lo, span }: { field: string; points: Point[]; days: Span | undefined; lo: number; span: number }) {
+function DayBars({ field, points, days }: { field: string; points: Point[]; days: Span | undefined }) {
   const [width, setWidth] = useState(0);
   const cells = layoutDays(points, days);
+  // Bars grow from the lowest value shown (or zero), so negatives stay distinguishable.
+  const values = cells.flatMap((c) => (c.kind === 'bar' ? [c.v] : []));
+  const lo = Math.min(0, ...values);
+  const span = Math.max(0, ...values) - lo || 1;
   const pitch = Math.min(BAR_MAX + BAR_GAP, width / Math.max(cells.length, 1));
-  const step = pitch > 0 ? Math.ceil(DATE_WIDTH / pitch) : 0;
+  // Too many bars for the gaps: the gaps alone would squeeze every bar to nothing.
+  const gap = pitch >= MIN_PITCH ? BAR_GAP : 0;
+  const dated = datedCells(cells, pitch);
   return (
     <View>
       <View
         testID={`bars-${field}`}
         onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-        style={[styles.bars, { height: CHART_HEIGHT }]}
+        style={[styles.bars, { height: CHART_HEIGHT, gap }]}
       >
         {cells.map((c, i) =>
           c.kind === 'bar' ? (
@@ -675,15 +668,29 @@ function DayBars({ field, points, days, lo, span }: { field: string; points: Poi
           )
         )}
       </View>
-      <View style={styles.bars}>
+      <View style={[styles.bars, { gap }]}>
         {cells.map((c, i) => (
           <View key={i} style={styles.dateCell}>
-            {step > 0 && c.label !== undefined && c.day % step === 0 && <Text style={styles.date}>{c.label}</Text>}
+            {dated.has(i) && <Text style={styles.date}>{c.label}</Text>}
           </View>
         ))}
       </View>
     </View>
   );
+}
+
+/** Indexes of the dated cells whose date has room: at least DATE_WIDTH after the previous one shown. */
+function datedCells(cells: Cell[], pitch: number): Set<number> {
+  const shown = new Set<number>();
+  if (pitch <= 0) return shown;
+  let last = -Infinity;
+  cells.forEach((c, i) => {
+    if (c.label !== undefined && i * pitch - last >= DATE_WIDTH) {
+      shown.add(i);
+      last = i * pitch;
+    }
+  });
+  return shown;
 }
 
 type Fields = UserLayer['collections'][string]['fields'];

@@ -21,12 +21,12 @@ const dateLabel = (day: number) => {
 /** First and last local day number a chart covers. */
 export type Span = [from: number, to: number];
 
-/** The days from the earliest to the latest point, at most the newest MAX_DAYS; undefined without points. */
-export function spanOf(points: Point[]): Span | undefined {
+/** The days from the earliest to the latest point, at most the newest `maxDays`; undefined without points. */
+export function spanOf(points: Point[], maxDays = MAX_DAYS): Span | undefined {
   if (points.length === 0) return undefined;
   const days = points.map((pt) => dayNumber(pt.t));
   const to = Math.max(...days);
-  return [Math.max(Math.min(...days), to - MAX_DAYS + 1), to];
+  return [Math.max(Math.min(...days), to - maxDays + 1), to];
 }
 
 /**

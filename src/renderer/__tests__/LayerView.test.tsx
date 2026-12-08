@@ -521,16 +521,16 @@ describe('LayerView', () => {
   });
 
   describe('chart dates and gaps', () => {
-    async function chartOf(days: number[]) {
-      const layer: UserLayer = {
-        ...sampleLayer,
-        screens: { ...sampleLayer.screens, about: { title: 'About', body: [{ type: 'chart', collection: 'diary', series: ['mood'] }] } },
-      };
+    async function chartOf(days: number[], opts: { perDay?: number; window?: number } = {}) {
+      const chart = { type: 'chart' as const, collection: 'diary', series: ['mood'], ...(opts.window ? { days: opts.window } : {}) };
+      const layer: UserLayer = { ...sampleLayer, screens: { ...sampleLayer.screens, about: { title: 'About', body: [chart] } } };
       let now = 0;
       const store = createMemoryStore(() => now);
       for (const d of days) {
-        now = new Date(2026, 9, 20 + d, 12).getTime();
-        store.add('diary', { mood: 2 });
+        for (let h = 0; h < (opts.perDay ?? 1); h++) {
+          now = new Date(2026, 9, 20 + d, opts.perDay ? h : 12).getTime();
+          store.add('diary', { mood: 2 });
+        }
       }
       const user = userEvent.setup();
       await render(<LayerView layer={layer} store={store} />);
@@ -580,6 +580,60 @@ describe('LayerView', () => {
 
       expect(screen.getByText('20.10')).toBeOnTheScreen();
       expect(screen.queryByText('21.10')).toBeNull();
+    });
+
+    it('shows only the newest days a chart asks for', async () => {
+      await chartOf([0, 1, 2, 3, 4], { window: 2 });
+
+      expect(screen.getAllByLabelText(/^mood /)).toHaveLength(2);
+    });
+
+    it('drops the space between bars when they are too many to fit, so they stay visible', async () => {
+      await chartOf([0, 1, 2], { perDay: 24 });
+      await lay(300);
+
+      expect(StyleSheet.flatten(screen.getByTestId('bars-mood').props.style).gap).toBe(0);
+    });
+
+    it('keeps the space between bars while they have room for it', async () => {
+      await chartOf([0, 1, 2]);
+      await lay(300);
+
+      expect(StyleSheet.flatten(screen.getByTestId('bars-mood').props.style).gap).toBe(3);
+    });
+
+    it('spaces dates by where they fall, so empty days between full ones do not crowd them', async () => {
+      await chartOf([0, 6], { perDay: 24 });
+      await lay(286);
+
+      expect(screen.getByText('21.10')).toBeOnTheScreen();
+      expect(screen.queryByText('22.10')).toBeNull();
+      expect(screen.queryByText('24.10')).toBeNull();
+    });
+
+    it('scales the bars to the days shown, not to older values outside them', async () => {
+      const layer: UserLayer = {
+        ...sampleLayer,
+        screens: { ...sampleLayer.screens, about: { title: 'About', body: [{ type: 'chart', collection: 'diary', series: ['mood'], days: 2 }] } },
+      };
+      let now = new Date(2026, 9, 20, 12).getTime();
+      const store = createMemoryStore(() => now);
+      store.add('diary', { mood: 100 });
+      now = new Date(2026, 9, 30, 12).getTime();
+      store.add('diary', { mood: 2 });
+      const user = userEvent.setup();
+      await render(<LayerView layer={layer} store={store} />);
+      await user.press(screen.getByRole('tab', { name: 'About' }));
+
+      expect(StyleSheet.flatten(screen.getByLabelText('mood 2').props.style).height).toBe(80);
+    });
+
+    it('dates every day that has room for its date, however many bars it holds', async () => {
+      await chartOf([0, 1, 2], { perDay: 24 });
+      await lay(300);
+
+      expect(screen.getByText('21.10')).toBeOnTheScreen();
+      expect(screen.getByText('22.10')).toBeOnTheScreen();
     });
   });
 
