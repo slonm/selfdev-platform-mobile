@@ -99,3 +99,17 @@ another service is asked for again. Output is capped at 64 000 tokens, reasoning
 model allows 128 000); a cut-off or refused answer is said on the agent screen.
 **Consequences.** One OpenAI key serves the agent and dictation. The Anthropic adapters stay for
 apps that choose Claude.
+
+## 2026-12-08 — One free answer sorted into a form's questions
+
+**Context.** The first app's owner would rather tell a questionnaire in one go, typed or dictated,
+than answer it item by item.
+**Decision.** Accepted (user). A `textInput` may be marked `fillsForm`. Under it, a button sends its
+text and the form's other inputs (scales with their steps and words, text inputs with their labels)
+to OpenAI's Responses API with a strict JSON schema, one nullable answer per input. The answers
+fill the form; they are not saved until the person saves. A scale answer replaces a pick, a text
+answer goes after what is typed; an answer that is not a step of its scale is dropped. The free
+text is kept in the record, its recordings in its `audioField`. Key and model are dictation's: the
+agent's while it uses OpenAI.
+**Consequences.** Sorting is per form, never across forms. The text goes to OpenAI only on the
+person's tap. Without the app's voice input the field is plain text.

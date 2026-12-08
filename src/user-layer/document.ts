@@ -81,6 +81,11 @@ const textInputSchema = z.strictObject({
    * (file URIs, one per line); with it the input offers dictation when the app provides voice input.
    */
   audioField: z.string().optional(),
+  /**
+   * The input takes one free answer to the whole form: with the app's voice input, a button sorts
+   * it into the form's other inputs for the person to check before saving. At most one per form.
+   */
+  fillsForm: z.boolean().optional(),
 });
 
 const inputSchema = z.discriminatedUnion('type', [scaleSchema, textInputSchema]);
@@ -273,6 +278,13 @@ function checkReferences(layer: UserLayer, actions: readonly string[]): Validati
             );
           } else if (node.fields.findIndex((other) => other.field === input.field) < f) {
             fail([...at, 'fields', f, 'field'], `"${input.field}" already has an input in this form`);
+          }
+          if (input.type === 'textInput' && input.fillsForm) {
+            if (node.fields.length < 2) {
+              fail([...at, 'fields', f, 'fillsForm'], 'a form answered in one text needs other inputs to fill');
+            } else if (node.fields.findIndex((other) => other.type === 'textInput' && other.fillsForm) < f) {
+              fail([...at, 'fields', f, 'fillsForm'], 'this form already has an input that answers it whole');
+            }
           }
           if (input.type === 'textInput' && input.audioField !== undefined) {
             const audio = input.audioField;

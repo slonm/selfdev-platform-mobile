@@ -636,6 +636,46 @@ describe('SelfDevApp', () => {
       expect(sentKey(fetchSpy)).toBe('Bearer sk-open');
     });
 
+    it("sorts one free answer into the form with the chat's OpenAI key and model", async () => {
+      const storied: UserLayer = {
+        ...dictated,
+        collections: { diary: { fields: { ...dictated.collections.diary!.fields, story: { type: 'text' } } } },
+        screens: {
+          ...dictated.screens,
+          today: {
+            title: 'Today',
+            body: [
+              {
+                type: 'form',
+                collection: 'diary',
+                submitLabel: 'Save',
+                fields: [
+                  { type: 'textInput', field: 'story', label: 'Story', fillsForm: true },
+                  { type: 'textInput', field: 'note', label: 'Note' },
+                ],
+              },
+            ],
+          },
+        },
+      };
+      const answer = { status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: '{"note":"walked"}' }] }] };
+      fetchSpy.mockResolvedValue({ ok: true, status: 200, json: async () => answer } as unknown as Response);
+      const db = nodeSqlite();
+      await (await openKeyValue(db)).set('ai-settings', { provider: 'openai', model: 'gpt-6-luna' });
+      const s = services(db);
+      s.secrets.set('ai-api-key', 'sk-open');
+      s.services.voice = recording();
+      const user = userEvent.setup();
+      await render(<SelfDevApp defaultLayer={storied} services={s.services} />);
+
+      await user.type(await screen.findByLabelText('Story'), 'Went for a walk.');
+      await user.press(screen.getByRole('button', { name: 'Sort into questions: Story' }));
+
+      await waitFor(() => expect(screen.getByLabelText('Note').props.value).toBe('walked'));
+      expect(sentKey(fetchSpy)).toBe('Bearer sk-open');
+      expect(JSON.parse(fetchSpy.mock.calls.at(-1)![1].body as string).model).toBe('gpt-6-luna');
+    });
+
     it('makes a key entered for dictation the chat key too', async () => {
       const s = services(nodeSqlite());
       const user = await start(s, { settings: { provider: 'anthropic', model: 'claude-sonnet-5-5' }, key: 'sk-ant' });

@@ -7,6 +7,7 @@ import type { DataRecord, DataStore, FieldValue } from '../data/store';
 import type { UserLayer } from '../user-layer/document';
 import { layoutDays, spanOf, type Cell, type Point, type Span } from './chart-days';
 import { DictationControls, useDictation, type Dictation } from './Dictation';
+import type { FillQuestion } from '../voice/openai-fill';
 import type { VoiceRecorder } from '../voice/voice';
 
 type Screen = UserLayer['screens'][string];
@@ -175,7 +176,7 @@ function NodeView({
     case 'text':
       return <Text style={styles.text}>{node.value}</Text>;
     case 'form':
-      return voice && node.fields.some((i) => i.type === 'textInput' && i.audioField !== undefined) ? (
+      return voice && node.fields.some((i) => i.type === 'textInput' && (i.audioField !== undefined || i.fillsForm)) ? (
         <VoiceFormView node={node} store={store} fields={fields} run={run} voice={voice} />
       ) : (
         <FormView node={node} store={store} fields={fields} run={run} />
@@ -320,6 +321,7 @@ function FormView({ node, store, fields, run, voice, recorder }: FormProps & { v
   const empty = Object.values(values).every((v) => v === '');
   const unanswered = !!node.requireAll && node.fields.some((i) => i.type === 'scale' && values[i.field] === undefined);
   const blocked = empty || unanswered || running || dictation.busy;
+  const questions = questionsOf(node, fields);
 
   // Saves first, so the answers are kept even when the follow-up action fails.
   const submit = () => {
@@ -350,9 +352,15 @@ function FormView({ node, store, fields, run, voice, recorder }: FormProps & { v
               onChangeText={(t) => set(input.field, t)}
               style={[styles.input, input.multiline && styles.inputMultiline]}
             />
-            {voice && input.audioField !== undefined && (
+            {voice && (input.audioField !== undefined || input.fillsForm) && (
               <DictationControls
-                target={{ field: input.field, label: input.label, audioField: input.audioField }}
+                target={{
+                  field: input.field,
+                  label: input.label,
+                  audioField: input.audioField,
+                  questions: input.fillsForm ? questions : undefined,
+                }}
+                text={typeof values[input.field] === 'string' ? (values[input.field] as string) : ''}
                 state={dictation}
                 labels={voice.labels}
               />
@@ -371,6 +379,23 @@ function FormView({ node, store, fields, run, voice, recorder }: FormProps & { v
       <RunStatus run={run} />
     </View>
   );
+}
+
+/**
+ * What a form asks besides the input that answers it whole, as the model is told it. A scale without
+ * step words takes its field's value words when they name every step (a yes/no flag).
+ */
+function questionsOf(node: NodeOf<'form'>, fields: Fields): FillQuestion[] {
+  return node.fields.flatMap((i): FillQuestion[] => {
+    if (i.type === 'textInput') return i.fillsForm ? [] : [{ type: 'text', field: i.field, label: i.label }];
+    const { type, field, label, min, max, minLabel, maxLabel } = i;
+    const def = fields[field];
+    const named = def?.type === 'number' ? def.valueLabels : undefined;
+    const words = range(min, max).map((v) => named?.[String(v)]);
+    const stepLabels = i.stepLabels ?? (words.every((w) => w !== undefined) ? (words as string[]) : undefined);
+    const q: FillQuestion = { type, field, label, min, max, minLabel, maxLabel, stepLabels };
+    return [Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined)) as FillQuestion];
+  });
 }
 
 type ScaleInput = Extract<NodeOf<'form'>['fields'][number], { type: 'scale' }>;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { FieldValue } from '../data/store';
+import type { FillAnswers, FillQuestion } from '../voice/openai-fill';
 import { InvalidVoiceKeyError, MissingVoiceKeyError } from '../voice/openai-transcribe';
 import type { VoiceInput, VoiceLabels, VoiceRecorder } from '../voice/voice';
 
@@ -9,13 +10,25 @@ import type { VoiceInput, VoiceLabels, VoiceRecorder } from '../voice/voice';
 export type Dictation = { input: VoiceInput; labels: VoiceLabels };
 
 type SetValues = (update: (values: Record<string, FieldValue>) => Record<string, FieldValue>) => void;
-type Target = { field: string; label: string; audioField: string };
+/** A text input with controls: dictation when it has `audioField`, sorting into the form when it has `questions`. */
+type Target = { field: string; label: string; audioField?: string; questions?: FillQuestion[] };
 
 /** `next` after `current`, separated by `sep` when both are there. */
 const joined = (current: FieldValue | undefined, next: string, sep: string) =>
   typeof current === 'string' && current !== '' ? `${current}${sep}${next}` : next;
 
-type Phase = 'starting' | 'recording' | 'transcribing';
+type Phase = 'starting' | 'recording' | 'transcribing' | 'sorting';
+
+/** Scale answers replace a pick; text answers go after what is already typed, unless it is there already. */
+function merged(values: Record<string, FieldValue>, answers: FillAnswers): Record<string, FieldValue> {
+  const out = { ...values };
+  for (const [field, answer] of Object.entries(answers)) {
+    const current = out[field];
+    if (typeof answer !== 'string') out[field] = answer;
+    else if (!(typeof current === 'string' && current.includes(answer))) out[field] = joined(current, answer, ' ');
+  }
+  return out;
+}
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
@@ -81,6 +94,24 @@ export function useDictation(recorder: VoiceRecorder | undefined, voice: VoiceIn
     }
   };
 
+  const sort = (field: string, text: string, questions: FillQuestion[]) =>
+    exclusive(async () => {
+      if (!voice) return;
+      setActive({ field, phase: 'sorting' });
+      try {
+        const answers = await voice.fill(text, questions);
+        if (!mounted.current) return;
+        setValues((v) => merged(v, answers));
+        setErrors(({ [field]: _, ...rest }) => rest);
+      } catch (e) {
+        if (e instanceof MissingVoiceKeyError) setKeyFor(field);
+        const askedOnly = e instanceof MissingVoiceKeyError && !(e instanceof InvalidVoiceKeyError);
+        setErrors(({ [field]: _, ...rest }) => (askedOnly ? rest : { ...rest, [field]: message(e) }));
+      } finally {
+        setActive(null);
+      }
+    });
+
   const start = (t: Target) =>
     exclusive(async () => {
       if (!recorder) return;
@@ -98,7 +129,8 @@ export function useDictation(recorder: VoiceRecorder | undefined, voice: VoiceIn
 
   const stop = (t: Target) =>
     exclusive(async () => {
-      if (!recorder) return;
+      const audioField = t.audioField;
+      if (!recorder || audioField === undefined) return;
       setActive({ field: t.field, phase: 'transcribing' });
       let uri: string;
       try {
@@ -113,7 +145,7 @@ export function useDictation(recorder: VoiceRecorder | undefined, voice: VoiceIn
       // The form was left while the recording was being kept: nothing will save it.
       if (!mounted.current) return void voice?.discard(uri).catch(() => {});
       unsaved.current.add(uri);
-      setValues((v) => ({ ...v, [t.audioField]: joined(v[t.audioField], uri, '\n') }));
+      setValues((v) => ({ ...v, [audioField]: joined(v[audioField], uri, '\n') }));
       await transcribeNow(t.field, uri);
     });
 
@@ -142,13 +174,23 @@ export function useDictation(recorder: VoiceRecorder | undefined, voice: VoiceIn
     setKeyFor(null);
   };
 
-  return { busy: active !== null, active, errors, pending, keyFor, start, stop, transcribe, saveKey, reset };
+  return { busy: active !== null, active, errors, pending, keyFor, start, stop, transcribe, sort, saveKey, reset };
 }
 
 export type DictationState = ReturnType<typeof useDictation>;
 
-/** The dictation controls under one text input. */
-export function DictationControls({ target, state, labels }: { target: Target; state: DictationState; labels: VoiceLabels }) {
+/** The dictation and sorting controls under one text input; `text` is what the input holds now. */
+export function DictationControls({
+  target,
+  text,
+  state,
+  labels,
+}: {
+  target: Target;
+  text: string;
+  state: DictationState;
+  labels: VoiceLabels;
+}) {
   const [key, setKey] = useState('');
   const mine = state.active?.field === target.field ? state.active.phase : undefined;
   const other = state.active !== null && mine === undefined;
@@ -160,13 +202,14 @@ export function DictationControls({ target, state, labels }: { target: Target; s
 
   return (
     <View style={styles.box}>
-      {mine === 'transcribing' ? (
+      {mine === 'transcribing' || mine === 'sorting' ? (
         <View style={styles.row}>
           <ActivityIndicator size="small" />
-          <Text style={styles.hint}>{labels.transcribing}</Text>
+          <Text style={styles.hint}>{mine === 'sorting' ? labels.sorting : labels.transcribing}</Text>
         </View>
       ) : (
         <View style={styles.row}>
+          {target.audioField !== undefined && (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${on ? labels.stop : labels.dictate}: ${target.label}`}
@@ -176,6 +219,10 @@ export function DictationControls({ target, state, labels }: { target: Target; s
             style={[styles.mic, on && styles.micOn, off && styles.off]}>
             <Text style={styles.micText}>{on ? `■ ${labels.stop}` : `🎤 ${labels.dictate}`}</Text>
           </Pressable>
+          )}
+          {target.questions !== undefined && !on && (
+            <SortButton target={target} questions={target.questions} text={text} state={state} labels={labels} blocked={off} />
+          )}
           {uri !== undefined && state.keyFor !== target.field && !mine && (
             <Pressable
               accessibilityRole="button"
@@ -213,6 +260,35 @@ export function DictationControls({ target, state, labels }: { target: Target; s
         </View>
       )}
     </View>
+  );
+}
+
+function SortButton({
+  target,
+  questions,
+  text,
+  state,
+  labels,
+  blocked,
+}: {
+  target: Target;
+  questions: FillQuestion[];
+  text: string;
+  state: DictationState;
+  labels: VoiceLabels;
+  blocked: boolean;
+}) {
+  const off = blocked || text.trim() === '';
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${labels.sort}: ${target.label}`}
+      accessibilityState={{ disabled: off }}
+      disabled={off}
+      onPress={() => void state.sort(target.field, text.trim(), questions)}
+      style={[styles.mic, off && styles.off]}>
+      <Text style={styles.micText}>{labels.sort}</Text>
+    </Pressable>
   );
 }
 

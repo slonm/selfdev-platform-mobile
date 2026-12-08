@@ -158,6 +158,31 @@ describe('validateLayer', () => {
     });
   });
 
+  describe('a text input that answers the whole form', () => {
+    it('accepts one beside the questions it fills', () => {
+      const layer = sampleLayer();
+      layer.screens.today.body[1].fields[1].fillsForm = true;
+
+      expect(errorPaths(layer)).toEqual([]);
+    });
+
+    it('rejects a second one in the same form', () => {
+      const layer = sampleLayer();
+      layer.collections.diary.fields.story = { type: 'text' };
+      layer.screens.today.body[1].fields.push({ type: 'textInput', field: 'story', label: 'Story', fillsForm: true });
+      layer.screens.today.body[1].fields[1].fillsForm = true;
+
+      expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'fields', 2, 'fillsForm']]);
+    });
+
+    it('rejects one with no other question to fill', () => {
+      const layer = sampleLayer();
+      layer.screens.today.body[1].fields = [{ type: 'textInput', field: 'note', label: 'Note', fillsForm: true }];
+
+      expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'fields', 0, 'fillsForm']]);
+    });
+  });
+
   it('rejects a chart series that is not a number field', () => {
     const layer = sampleLayer();
     layer.screens.history.body[0].series = ['mood', 'note', 'missing'];

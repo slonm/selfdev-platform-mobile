@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, userEvent, waitFor } from '@testing-lib
 import { createMemoryStore } from '../../data/memory-store';
 import type { UserLayer } from '../../user-layer/document';
 import { InvalidVoiceKeyError, MissingVoiceKeyError } from '../../voice/openai-transcribe';
+import type { FillAnswers, FillQuestion } from '../../voice/openai-fill';
 import type { VoiceInput } from '../../voice/voice';
 import { LayerView } from '../LayerView';
 
@@ -28,7 +29,16 @@ const layer: UserLayer = {
   tabs: [{ screen: 'today', title: 'Today' }],
 };
 
-const labels = { dictate: 'Dictate', stop: 'Stop', transcribing: 'Transcribing…', retry: 'Transcribe again', keyPrompt: 'OpenAI key', keySave: 'Save key' };
+const labels = {
+  dictate: 'Dictate',
+  stop: 'Stop',
+  transcribing: 'Transcribing…',
+  retry: 'Transcribe again',
+  keyPrompt: 'OpenAI key',
+  keySave: 'Save key',
+  sort: 'Sort into questions',
+  sorting: 'Sorting…',
+};
 
 function fakeVoice(transcripts: (string | Error | Promise<string>)[] = ['walked in the park']) {
   const calls: string[] = [];
@@ -51,6 +61,7 @@ function fakeVoice(transcripts: (string | Error | Promise<string>)[] = ['walked 
     },
     saveKey: async (key) => void calls.push(`key ${key}`),
     discard: async (uri) => void calls.push(`discard ${uri}`),
+    fill: async () => ({}),
   };
   return { voice, calls, recorder };
 }
@@ -343,5 +354,159 @@ describe('dictating into a text input', () => {
 
     expect(screen.queryByRole('button', { name: 'Transcribe again: Note' })).toBeNull();
     expect(screen.queryByText('offline')).toBeNull();
+  });
+});
+
+describe('answering a whole form in one text', () => {
+  const storyLayer: UserLayer = {
+    schemaVersion: 1,
+    collections: {
+      diary: {
+        fields: {
+          story: { type: 'text' },
+          storyAudio: { type: 'text' },
+          mood: { type: 'number' },
+          walked: { type: 'number', valueLabels: { '0': 'no', '1': 'yes' } },
+          note: { type: 'text' },
+        },
+      },
+    },
+    screens: {
+      today: {
+        title: 'Today',
+        body: [
+          {
+            type: 'form',
+            collection: 'diary',
+            submitLabel: 'Save',
+            fields: [
+              { type: 'textInput', field: 'story', label: 'Story', multiline: true, audioField: 'storyAudio', fillsForm: true },
+              { type: 'scale', field: 'mood', label: 'Mood', min: 0, max: 4, minLabel: 'low', maxLabel: 'high' },
+              { type: 'scale', field: 'walked', label: 'Walked', min: 0, max: 1 },
+              { type: 'textInput', field: 'note', label: 'Note' },
+            ],
+          },
+        ],
+      },
+    },
+    tabs: [{ screen: 'today', title: 'Today' }],
+  };
+
+  function storyVoice(answers: (FillAnswers | Error | Promise<FillAnswers>)[]) {
+    const { voice, calls } = fakeVoice();
+    const asked: { text: string; questions: FillQuestion[] }[] = [];
+    voice.fill = async (text, questions) => {
+      asked.push({ text, questions });
+      const next = answers.shift() ?? {};
+      if (next instanceof Error) throw next;
+      return next;
+    };
+    return { voice, calls, asked };
+  }
+
+  async function start(voice: VoiceInput) {
+    const store = createMemoryStore(() => 1000);
+    const user = userEvent.setup();
+    await render(<LayerView layer={storyLayer} store={store} voice={{ input: voice, labels }} />);
+    return { store, user };
+  }
+
+  const sort = () => screen.getByRole('button', { name: 'Sort into questions: Story' });
+
+  it("fills the form's other questions from the text, for the person to check before saving", async () => {
+    const { voice, asked } = storyVoice([{ mood: 3, note: 'argued at work' }]);
+    const { store, user } = await start(voice);
+
+    await user.type(screen.getByLabelText('Story'), 'Good mood, but argued at work.');
+    await user.press(sort());
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Mood 3' })).toBeSelected());
+    expect(screen.getByLabelText('Note').props.value).toBe('argued at work');
+    expect(store.list('diary')).toEqual([]);
+    expect(asked).toEqual([
+      {
+        text: 'Good mood, but argued at work.',
+        questions: [
+          { type: 'scale', field: 'mood', label: 'Mood', min: 0, max: 4, minLabel: 'low', maxLabel: 'high' },
+          { type: 'scale', field: 'walked', label: 'Walked', min: 0, max: 1, stepLabels: ['no', 'yes'] },
+          { type: 'text', field: 'note', label: 'Note' },
+        ],
+      },
+    ]);
+
+    await user.press(screen.getByRole('button', { name: 'Save' }));
+    expect(store.list('diary').map((r) => r.values)).toEqual([{ story: 'Good mood, but argued at work.', mood: 3, note: 'argued at work' }]);
+  });
+
+  it('adds a sorted text answer after text already typed there', async () => {
+    const { voice } = storyVoice([{ note: 'argued at work' }]);
+    const { user } = await start(voice);
+
+    await user.type(screen.getByLabelText('Note'), 'Slept badly.');
+    await user.type(screen.getByLabelText('Story'), 'Argued at work.');
+    await user.press(sort());
+
+    await waitFor(() => expect(screen.getByLabelText('Note').props.value).toBe('Slept badly. argued at work'));
+  });
+
+  it('offers sorting only once there is text to sort', async () => {
+    const { voice } = storyVoice([]);
+    const { user } = await start(voice);
+
+    expect(sort()).toBeDisabled();
+    await user.type(screen.getByLabelText('Story'), '   ');
+    expect(sort()).toBeDisabled();
+  });
+
+  it('does not repeat a text answer when the text is sorted again', async () => {
+    const { voice } = storyVoice([{ note: 'argued at work' }, { note: 'argued at work', mood: 1 }]);
+    const { user } = await start(voice);
+
+    await user.type(screen.getByLabelText('Story'), 'Argued at work.');
+    await user.press(sort());
+    await waitFor(() => expect(screen.getByLabelText('Note').props.value).toBe('argued at work'));
+    await user.type(screen.getByLabelText('Story'), ' Low mood.');
+    await user.press(sort());
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Mood 1' })).toBeSelected());
+    expect(screen.getByLabelText('Note').props.value).toBe('argued at work');
+  });
+
+  it('does not save while the text is being sorted', async () => {
+    const answer = later<FillAnswers>();
+    const { voice } = storyVoice([answer.promise]);
+    const { user } = await start(voice);
+
+    await user.type(screen.getByLabelText('Story'), 'Fine.');
+    await user.press(sort());
+
+    expect(await screen.findByText('Sorting…')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await act(async () => answer.resolve({ mood: 2 }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
+  });
+
+  it('shows why sorting failed', async () => {
+    const { voice } = storyVoice([new Error('OpenAI 429: Rate limit')]);
+    const { user } = await start(voice);
+
+    await user.type(screen.getByLabelText('Story'), 'Fine.');
+    await user.press(sort());
+
+    expect(await screen.findByText('OpenAI 429: Rate limit')).toBeOnTheScreen();
+  });
+
+  it('asks for the OpenAI key when none is saved, then sorts on the next tap', async () => {
+    const { voice, calls } = storyVoice([new MissingVoiceKeyError(), { mood: 1 }]);
+    const { user } = await start(voice);
+
+    await user.type(screen.getByLabelText('Story'), 'Low.');
+    await user.press(sort());
+    await user.type(await screen.findByLabelText('OpenAI key'), 'sk-new');
+    await user.press(screen.getByRole('button', { name: 'Save key' }));
+    await waitFor(() => expect(calls).toContain('key sk-new'));
+    await user.press(sort());
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Mood 1' })).toBeSelected());
   });
 });

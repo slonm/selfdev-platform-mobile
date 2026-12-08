@@ -14,6 +14,7 @@ import { adoptDefaultLayer } from '../user-layer/adopt-default';
 import type { Reminder, UserLayer } from '../user-layer/document';
 import { accept, discard, launchStarted, launchSucceeded, rendered, undo, type History } from '../user-layer/history';
 import { restoreHistory } from '../user-layer/restore';
+import { createOpenAiFormFiller } from '../voice/openai-fill';
 import { createOpenAiTranscriber } from '../voice/openai-transcribe';
 import type { VoiceInput, VoiceRecording } from '../voice/voice';
 
@@ -111,6 +112,8 @@ export const defaultStrings = {
   transcribeAgain: 'Transcribe again',
   voiceKey: 'OpenAI API key for transcription',
   voiceKeySave: 'Save key',
+  sortIntoQuestions: 'Sort into questions',
+  sorting: 'Sorting…',
 };
 export type ShellStrings = typeof defaultStrings;
 
@@ -398,6 +401,8 @@ export function SelfDevApp({
                   retry: strings.transcribeAgain,
                   keyPrompt: strings.voiceKey,
                   keySave: strings.voiceKeySave,
+                  sort: strings.sortIntoQuestions,
+                  sorting: strings.sorting,
                 },
               }
             }
@@ -420,23 +425,30 @@ async function loadAi(kv: KeyValue, secrets: SecretStore, fixed: AiSettings | un
 }
 
 /**
- * Dictation transcribed by OpenAI. While the agent uses OpenAI it shares the agent's key, and a key
- * entered under a text input becomes the agent's key too; otherwise dictation keeps its own.
+ * Dictation transcribed, and free answers sorted into forms, by OpenAI. While the agent uses OpenAI
+ * both share the agent's key and model, and a key entered under a text input becomes the agent's key
+ * too; otherwise they keep their own key and OpenAI's default model.
  */
 function withTranscription(recording: VoiceRecording, kv: KeyValue, secrets: SecretStore, fixed: AiSettings | undefined): VoiceInput {
   const openAiAgent = async () => {
     const loaded = await loadAi(kv, secrets, fixed);
     return loaded.settings.provider === 'openai' ? loaded : null;
   };
+  const getKey = async () => {
+    const agent = await openAiAgent();
+    return agent ? agent.key : secrets.get(VOICE_KEY);
+  };
   return {
     ...recording,
     transcribe: createOpenAiTranscriber({
-      getKey: async () => {
-        const agent = await openAiAgent();
-        return agent ? agent.key : secrets.get(VOICE_KEY);
-      },
+      getKey,
       fetch: (url, init) => fetch(url, init as RequestInit),
       languages: recording.languages,
+    }),
+    fill: createOpenAiFormFiller({
+      getKey,
+      model: async () => (await openAiAgent())?.settings.model ?? DEFAULT_MODELS.openai,
+      fetch: (url, init) => fetch(url, init),
     }),
     async saveKey(key) {
       const agent = await openAiAgent();

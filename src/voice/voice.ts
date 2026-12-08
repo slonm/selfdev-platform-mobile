@@ -1,3 +1,5 @@
+import type { FillAnswers, FillQuestion } from './openai-fill';
+
 /**
  * Records one dictation at a time: `stop` resolves to the URI of the kept recording, `cancel` stops
  * a running one and keeps nothing.
@@ -15,9 +17,13 @@ export type VoiceRecording = {
   languages?: string[];
 };
 
-/** Voice input for form text fields: `transcribe` throws `MissingVoiceKeyError` until `saveKey` stored a key. */
+/**
+ * Voice input for form text fields: `transcribe` and `fill` (one free answer sorted into a form's
+ * questions) throw `MissingVoiceKeyError` until `saveKey` stored a key.
+ */
 export type VoiceInput = VoiceRecording & {
   transcribe(uri: string): Promise<string>;
+  fill(text: string, questions: FillQuestion[]): Promise<FillAnswers>;
   saveKey(key: string): Promise<void>;
 };
 
@@ -29,4 +35,6 @@ export type VoiceLabels = {
   retry: string;
   keyPrompt: string;
   keySave: string;
+  sort: string;
+  sorting: string;
 };
