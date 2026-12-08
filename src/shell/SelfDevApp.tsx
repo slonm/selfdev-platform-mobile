@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { createLayerTools } from '../agent/layer-tools';
@@ -14,9 +14,11 @@ import { adoptDefaultLayer } from '../user-layer/adopt-default';
 import type { Reminder, UserLayer } from '../user-layer/document';
 import { accept, discard, launchStarted, launchSucceeded, rendered, undo, type History } from '../user-layer/history';
 import { restoreHistory } from '../user-layer/restore';
+import { createOpenAiTranscriber } from '../voice/openai-transcribe';
+import type { VoiceInput, VoiceRecording } from '../voice/voice';
 
 /** Which model service the agent uses; the API key is kept separately in secret storage. */
-export type AiSettings = { provider: 'anthropic' | 'foundry'; model: string; resource?: string };
+export type AiSettings = { provider: 'anthropic' | 'foundry' | 'openai'; model: string; resource?: string };
 
 /**
  * Over-the-air update state as the shell shows it. `check` looks for an update and downloads it;
@@ -50,6 +52,11 @@ export type PlatformServices = {
   onNotificationOpen?: (listener: (screen: string) => void) => () => void;
   /** Writes a consistent copy of `db` to a fresh file and returns its URI (see `snapshotInto`). */
   snapshotDatabase?: (db: SqlDatabase) => Promise<string>;
+  /**
+   * Recording for dictation into form text inputs that name an `audioField`; omitted, they are typed
+   * only. Must be stable. OpenAI transcribes, with the agent's key when the agent uses OpenAI.
+   */
+  voice?: VoiceRecording;
 };
 
 const ON_OPEN_INTERVAL_MS = 10 * 60_000;
@@ -68,6 +75,8 @@ export const defaultStrings = {
   message: 'Message',
   send: 'Send',
   thinking: 'Working…',
+  cutOff: 'The answer was cut off before it was finished.',
+  refused: 'The model declined to answer.',
   /** Under a layer button while its action runs. */
   running: 'Working…',
   apiKey: 'API key',
@@ -75,6 +84,7 @@ export const defaultStrings = {
   resource: 'Azure resource',
   claudeApi: 'Claude API',
   foundry: 'Microsoft Foundry',
+  openai: 'OpenAI',
   save: 'Save',
   loading: 'Loading…',
   updateDownloading: 'Downloading update…',
@@ -95,6 +105,12 @@ export const defaultStrings = {
   editYes: 'Yes',
   editNo: 'No',
   editNotANumber: 'Not a number:',
+  dictate: 'Dictate',
+  dictateStop: 'Stop',
+  transcribing: 'Transcribing…',
+  transcribeAgain: 'Transcribe again',
+  voiceKey: 'OpenAI API key for transcription',
+  voiceKeySave: 'Save key',
 };
 export type ShellStrings = typeof defaultStrings;
 
@@ -106,7 +122,14 @@ const HISTORY_KEY = 'layer-history';
 const DEFAULT_KEY = 'default-layer';
 const SETTINGS_KEY = 'ai-settings';
 const SECRET_KEY = 'ai-api-key';
-const DEFAULT_SETTINGS: AiSettings = { provider: 'anthropic', model: 'claude-sonnet-5-5' };
+/** OpenAI key for dictation while the agent uses another service. */
+const VOICE_KEY = 'openai-api-key';
+const DEFAULT_MODELS: Record<AiSettings['provider'], string> = {
+  anthropic: 'claude-sonnet-5-5',
+  foundry: 'claude-sonnet-5-5',
+  openai: 'gpt-6.2-sol',
+};
+const DEFAULT_SETTINGS: AiSettings = { provider: 'anthropic', model: DEFAULT_MODELS.anthropic };
 const NO_ACTIONS: AppActions = {};
 const AUTO_RESTART_WINDOW_MS = 20_000;
 
@@ -127,6 +150,7 @@ export function SelfDevApp({
   autoRestartWindowMs = AUTO_RESTART_WINDOW_MS,
   checkNativeUpdate,
   onOpenIntervalMs = ON_OPEN_INTERVAL_MS,
+  ai,
 }: {
   defaultLayer: UserLayer;
   services: PlatformServices;
@@ -150,6 +174,11 @@ export function SelfDevApp({
    * time has passed since they last ran; a brief trip away (a system dialog) does not rerun them.
    */
   onOpenIntervalMs?: number;
+  /**
+   * The model service and model this app's agent uses; only the key is asked for. Settings saved for
+   * another service are replaced, their key asked for again. Omitted, the person picks them.
+   */
+  ai?: AiSettings;
 }) {
   const strings = { ...defaultStrings, ...overrides };
   const [booted, setBooted] = useState<Booted | null>(null);
@@ -227,6 +256,10 @@ export function SelfDevApp({
   }, [booted, history]);
 
   const layer = history ? rendered(history) : null;
+  const voice = useMemo(
+    () => (booted && services.voice ? withTranscription(services.voice, booted.kv, services.secrets, ai) : undefined),
+    [booted, services, ai]
+  );
 
   // What actions get besides the store and the layer.
   const actionContext = (b: Booted): Omit<ActionContext, 'store' | 'layer'> => {
@@ -307,6 +340,7 @@ export function SelfDevApp({
           appGuide={appGuide}
           actions={actions}
           strings={strings}
+          ai={ai}
           updates={services.useUpdates ? updates : null}
           nativeUpdate={nativeUpdate}
           onUserCheck={() => {
@@ -354,12 +388,63 @@ export function SelfDevApp({
               no: strings.editNo,
               notANumber: strings.editNotANumber,
             }}
+            voice={
+              voice && {
+                input: voice,
+                labels: {
+                  dictate: strings.dictate,
+                  stop: strings.dictateStop,
+                  transcribing: strings.transcribing,
+                  retry: strings.transcribeAgain,
+                  keyPrompt: strings.voiceKey,
+                  keySave: strings.voiceKeySave,
+                },
+              }
+            }
           />
         </>
       )}
     </View>
     </KeyboardAvoidingView>
   );
+}
+
+/**
+ * The agent's settings and key. An app's `fixed` settings win over saved ones; a key saved for
+ * another service is not used.
+ */
+async function loadAi(kv: KeyValue, secrets: SecretStore, fixed: AiSettings | undefined) {
+  const saved = (await kv.get(SETTINGS_KEY)) as AiSettings | null;
+  if (fixed) return { settings: fixed, key: !saved || saved.provider === fixed.provider ? await secrets.get(SECRET_KEY) : null };
+  return { settings: saved ?? DEFAULT_SETTINGS, key: await secrets.get(SECRET_KEY) };
+}
+
+/**
+ * Dictation transcribed by OpenAI. While the agent uses OpenAI it shares the agent's key, and a key
+ * entered under a text input becomes the agent's key too; otherwise dictation keeps its own.
+ */
+function withTranscription(recording: VoiceRecording, kv: KeyValue, secrets: SecretStore, fixed: AiSettings | undefined): VoiceInput {
+  const openAiAgent = async () => {
+    const loaded = await loadAi(kv, secrets, fixed);
+    return loaded.settings.provider === 'openai' ? loaded : null;
+  };
+  return {
+    ...recording,
+    transcribe: createOpenAiTranscriber({
+      getKey: async () => {
+        const agent = await openAiAgent();
+        return agent ? agent.key : secrets.get(VOICE_KEY);
+      },
+      fetch: (url, init) => fetch(url, init as RequestInit),
+      languages: recording.languages,
+    }),
+    async saveKey(key) {
+      const agent = await openAiAgent();
+      if (!agent) return secrets.set(VOICE_KEY, key);
+      await kv.set(SETTINGS_KEY, agent.settings);
+      await secrets.set(SECRET_KEY, key);
+    },
+  };
 }
 
 function UpdateBanner({ updates, strings }: { updates: UpdatesView; strings: ShellStrings }) {
@@ -390,6 +475,7 @@ function AgentScreen(props: {
   appGuide?: string;
   actions: AppActions;
   strings: ShellStrings;
+  ai?: AiSettings;
   onBack: () => void;
 }) {
   const { booted, services, strings } = props;
@@ -408,11 +494,11 @@ function AgentScreen(props: {
 
   useEffect(() => {
     (async () => {
-      const saved = (await booted.kv.get(SETTINGS_KEY)) as AiSettings | null;
-      setSettings(saved ?? DEFAULT_SETTINGS);
-      setApiKey(await services.secrets.get(SECRET_KEY));
+      const loaded = await loadAi(booted.kv, services.secrets, props.ai);
+      setSettings(loaded.settings);
+      setApiKey(loaded.key);
     })().catch((e: unknown) => setError(String(e)));
-  }, [booted, services]);
+  }, [booted, services, props.ai]);
 
   const send = async () => {
     if (!settings || !apiKey || !input.trim()) return;
@@ -438,6 +524,8 @@ function AgentScreen(props: {
         messages: conversation,
       });
       setMessages(result.messages);
+      if (result.stop === 'max_tokens') setError(strings.cutOff);
+      if (result.stop === 'refusal') setError(strings.refused);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -474,6 +562,7 @@ function AgentScreen(props: {
       {settings && apiKey === null ? (
         <SettingsForm
           initial={settings}
+          fixed={props.ai !== undefined}
           strings={strings}
           onSave={async (s, key) => {
             await booted.kv.set(SETTINGS_KEY, s);
@@ -553,24 +642,36 @@ function updateStatusText(u: UpdatesView, checkedByUser: boolean, strings: Shell
 
 function SettingsForm({
   initial,
+  fixed,
   strings,
   onSave,
 }: {
   initial: AiSettings;
+  fixed: boolean;
   strings: ShellStrings;
   onSave: (s: AiSettings, key: string) => Promise<void>;
 }) {
   const [s, setS] = useState(initial);
   const [key, setKey] = useState('');
-  const ready = key.trim() !== '' && s.model.trim() !== '' && (s.provider === 'anthropic' || !!s.resource?.trim());
+  const ready = key.trim() !== '' && s.model.trim() !== '' && (s.provider !== 'foundry' || !!s.resource?.trim());
+  const pick = (provider: AiSettings['provider']) => {
+    if (provider !== s.provider) setS({ ...s, provider, model: DEFAULT_MODELS[provider] });
+  };
   return (
     <View style={styles.form}>
-      <View style={styles.previewRow}>
-        <SmallButton label={strings.claudeApi} selected={s.provider === 'anthropic'} onPress={() => setS({ ...s, provider: 'anthropic' })} />
-        <SmallButton label={strings.foundry} selected={s.provider === 'foundry'} onPress={() => setS({ ...s, provider: 'foundry' })} />
-      </View>
-      <Text style={styles.label}>{strings.model}</Text>
-      <TextInput accessibilityLabel={strings.model} value={s.model} onChangeText={(model) => setS({ ...s, model })} style={styles.input} />
+      {!fixed && (
+        <View style={styles.previewRow}>
+          <SmallButton label={strings.claudeApi} selected={s.provider === 'anthropic'} onPress={() => pick('anthropic')} />
+          <SmallButton label={strings.foundry} selected={s.provider === 'foundry'} onPress={() => pick('foundry')} />
+          <SmallButton label={strings.openai} selected={s.provider === 'openai'} onPress={() => pick('openai')} />
+        </View>
+      )}
+      {!fixed && (
+        <>
+          <Text style={styles.label}>{strings.model}</Text>
+          <TextInput accessibilityLabel={strings.model} value={s.model} onChangeText={(model) => setS({ ...s, model })} style={styles.input} />
+        </>
+      )}
       {s.provider === 'foundry' && (
         <>
           <Text style={styles.label}>{strings.resource}</Text>

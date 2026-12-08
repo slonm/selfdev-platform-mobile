@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { createAnthropicProvider, type MessagesClient } from '../agent/anthropic';
+import { createOpenAiProvider } from '../agent/openai';
 import type { Notifier } from '../capabilities/reminders';
 import { snapshotInto } from '../data/export';
 import type { PlatformServices, UpdatesView } from './SelfDevApp';
@@ -17,8 +18,8 @@ const CHANNEL_ID = 'reminders';
 
 /**
  * Device implementations of the shell's services on Expo: SQLite database file, local daily
- * notifications, the OS keystore for the API key, and Claude through the Anthropic or Microsoft
- * Foundry client. Native modules: covered by running on a device, not by unit tests.
+ * notifications, the OS keystore for the API key, and the agent's model through the Anthropic or
+ * Microsoft Foundry client, or OpenAI by fetch. Native modules: covered by running on a device, not by unit tests.
  */
 export function createExpoServices(opts: { databaseName?: string; channelName?: string } = {}): PlatformServices {
   Notifications.setNotificationHandler({
@@ -63,6 +64,9 @@ export function createExpoServices(opts: { databaseName?: string; channelName?: 
       return () => sub.remove();
     },
     createProvider(settings, apiKey) {
+      if (settings.provider === 'openai') {
+        return createOpenAiProvider({ apiKey, model: settings.model, fetch: (url, init) => fetch(url, init) });
+      }
       // The key is the user's own and stays on their device; the SDK's browser check does not apply
       // to React Native, where a missing `document` is the only thing it could test.
       const client: MessagesClient =

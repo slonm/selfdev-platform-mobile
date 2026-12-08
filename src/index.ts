@@ -1,5 +1,6 @@
 // Public API of the platform. Modules are exported here as they are implemented.
 export * from './agent/anthropic';
+export * from './agent/openai';
 export * from './agent/layer-tools';
 export * from './agent/loop';
 export * from './agent/provider';
@@ -20,3 +21,5 @@ export * from './user-layer/adopt-default';
 export * from './user-layer/document';
 export * from './user-layer/history';
 export * from './user-layer/restore';
+export * from './voice/openai-transcribe';
+export * from './voice/voice';

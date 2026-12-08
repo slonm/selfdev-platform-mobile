@@ -6,6 +6,8 @@ import { withComputed } from '../data/computed-store';
 import type { DataRecord, DataStore, FieldValue } from '../data/store';
 import type { UserLayer } from '../user-layer/document';
 import { layoutDays, spanOf, type Cell, type Point, type Span } from './chart-days';
+import { DictationControls, useDictation, type Dictation } from './Dictation';
+import type { VoiceRecorder } from '../voice/voice';
 
 type Screen = UserLayer['screens'][string];
 type Node = Screen['body'][number];
@@ -23,6 +25,7 @@ export function LayerView({
   context = {},
   editLabels = defaultEditLabels,
   openScreen,
+  voice,
 }: {
   layer: UserLayer;
   store: DataStore;
@@ -36,6 +39,8 @@ export function LayerView({
   editLabels?: EditLabels;
   /** Shows screen `id` on top of the tabs, e.g. the one a tapped reminder names; a higher `seq` asks again. */
   openScreen?: { id: string; seq: number };
+  /** Dictation for text inputs that name an `audioField`; without it they are typed only. */
+  voice?: Dictation;
 }) {
   const store = useMemo(
     () => withComputed(baseStore, layer, { onError: (c, m) => console.warn(`computed collection "${c}": ${m}`) }),
@@ -57,6 +62,7 @@ export function LayerView({
   }
   const generation = layerGeneration(layer);
   const scales = useMemo(() => scaleInputsOf(layer), [layer]);
+  const recorded = useMemo(() => recordingFieldsOf(layer), [layer]);
   // Held here rather than in the node, so a run that finishes while another tab is open still reports.
   const [runs, setRuns] = useState<Record<string, RunState>>({});
   const runAction = async (key: string, name: string) => {
@@ -110,7 +116,9 @@ export function LayerView({
               run={{ state: runs[key], start: (name) => void runAction(key, name), label: runningLabel }}
               collections={layer.collections}
               scales={scales}
+              recorded={recorded}
               editLabels={editLabels}
+              voice={voice}
             />
           );
           return node.showIf ? (
@@ -148,7 +156,9 @@ function NodeView({
   run,
   collections,
   scales,
+  recorded,
   editLabels,
+  voice,
 }: {
   node: Node;
   store: DataStore;
@@ -156,14 +166,20 @@ function NodeView({
   run: Run;
   collections: UserLayer['collections'];
   scales: ScaleInputs;
+  recorded: RecordingFields;
   editLabels: EditLabels;
+  voice: Dictation | undefined;
 }) {
   const fields = 'collection' in node ? (collections[node.collection]?.fields ?? {}) : {};
   switch (node.type) {
     case 'text':
       return <Text style={styles.text}>{node.value}</Text>;
     case 'form':
-      return <FormView node={node} store={store} fields={fields} run={run} />;
+      return voice && node.fields.some((i) => i.type === 'textInput' && i.audioField !== undefined) ? (
+        <VoiceFormView node={node} store={store} fields={fields} run={run} voice={voice} />
+      ) : (
+        <FormView node={node} store={store} fields={fields} run={run} />
+      );
     case 'list':
       return (
         <ListView
@@ -171,6 +187,7 @@ function NodeView({
           store={store}
           fields={fields}
           scales={scales[node.collection] ?? {}}
+          recorded={recorded[node.collection] ?? []}
           editable={collections[node.collection]?.compute === undefined}
           labels={editLabels}
         />
@@ -287,28 +304,28 @@ function useCollection(store: DataStore, collection: string): readonly DataRecor
   return useSyncExternalStore(store.subscribe, () => store.list(collection));
 }
 
-function FormView({
-  node,
-  store,
-  fields,
-  run,
-}: {
-  node: NodeOf<'form'>;
-  store: DataStore;
-  fields: Fields;
-  run: Run;
-}) {
+type FormProps = { node: NodeOf<'form'>; store: DataStore; fields: Fields; run: Run };
+
+/** A form with dictation: one recorder for all its text inputs (`useRecorder` is a hook). */
+function VoiceFormView({ voice, ...props }: FormProps & { voice: Dictation }) {
+  const recorder = voice.input.useRecorder();
+  return <FormView {...props} voice={voice} recorder={recorder} />;
+}
+
+function FormView({ node, store, fields, run, voice, recorder }: FormProps & { voice?: Dictation; recorder?: VoiceRecorder }) {
   const [values, setValues] = useState<Record<string, FieldValue>>({});
+  const dictation = useDictation(recorder, voice?.input, setValues);
   const running = !!run.state?.running;
   const set = (field: string, value: FieldValue) => setValues((v) => ({ ...v, [field]: value }));
   const empty = Object.values(values).every((v) => v === '');
   const unanswered = !!node.requireAll && node.fields.some((i) => i.type === 'scale' && values[i.field] === undefined);
-  const blocked = empty || unanswered || running;
+  const blocked = empty || unanswered || running || dictation.busy;
 
   // Saves first, so the answers are kept even when the follow-up action fails.
   const submit = () => {
     store.add(node.collection, Object.fromEntries(Object.entries(values).filter(([, v]) => v !== '')));
     setValues({});
+    dictation.reset();
     if (node.action !== undefined) run.start(node.action);
   };
 
@@ -333,6 +350,13 @@ function FormView({
               onChangeText={(t) => set(input.field, t)}
               style={[styles.input, input.multiline && styles.inputMultiline]}
             />
+            {voice && input.audioField !== undefined && (
+              <DictationControls
+                target={{ field: input.field, label: input.label, audioField: input.audioField }}
+                state={dictation}
+                labels={voice.labels}
+              />
+            )}
           </View>
         )
       )}
@@ -412,6 +436,20 @@ function scaleInputsOf(layer: UserLayer): ScaleInputs {
   return out;
 }
 
+/** Per collection, the fields some form fills with recording paths rather than typed text. */
+type RecordingFields = Record<string, string[]>;
+
+function recordingFieldsOf(layer: UserLayer): RecordingFields {
+  const out: RecordingFields = {};
+  for (const s of Object.values(layer.screens)) {
+    for (const n of s.body) {
+      if (n.type !== 'form') continue;
+      for (const i of n.fields) if (i.type === 'textInput' && i.audioField) (out[n.collection] ??= []).push(i.audioField);
+    }
+  }
+  return out;
+}
+
 /** Buttons over the value words of a coded number field that no form asks, e.g. a 0/1 flag. */
 function codedScale(field: string, def: Fields[string]): ScaleInput | undefined {
   if (def.type !== 'number' || !def.valueLabels) return undefined;
@@ -430,6 +468,7 @@ function ListView({
   store,
   fields,
   scales,
+  recorded,
   editable,
   labels,
 }: {
@@ -437,6 +476,7 @@ function ListView({
   store: DataStore;
   fields: Fields;
   scales: Record<string, ScaleInput>;
+  recorded: string[];
   editable: boolean;
   labels: EditLabels;
 }) {
@@ -452,7 +492,8 @@ function ListView({
               key={r.id}
               record={r}
               collection={node.collection}
-              fields={fields}
+              // Recording paths are not edited by hand; the editor keeps fields it is not given.
+              fields={Object.fromEntries(Object.entries(fields).filter(([f]) => !recorded.includes(f)))}
               scales={scales}
               store={store}
               labels={labels}

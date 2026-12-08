@@ -81,7 +81,7 @@ tests run before a proposal may preview; a broken result at runtime empties only
 | Node | Purpose |
 |---|---|
 | `text` | static text |
-| `form` | adds a record to `collection`; optional `action` runs an app action right after saving (one button answers and acts), `requireAll` keeps the button unavailable until every scale is answered; inputs: `scale` (number field, integer `min` < `max`, optional end labels, optional `stepLabels`: one short word per step from `min` to `max`, shown under each button, optional `stepColors`: one `#rrggbb` per step, a light tint until picked and filled once picked), `textInput` (text field, optional `multiline`) |
+| `form` | adds a record to `collection`; optional `action` runs an app action right after saving (one button answers and acts), `requireAll` keeps the button unavailable until every scale is answered; inputs: `scale` (number field, integer `min` < `max`, optional end labels, optional `stepLabels`: one short word per step from `min` to `max`, shown under each button, optional `stepColors`: one `#rrggbb` per step, a light tint until picked and filled once picked), `textInput` (text field, optional `multiline`, optional `audioField`: a text field of the same collection that keeps the URIs of recordings dictated into this input, one per line; the input offers dictation only when the app gives `PlatformServices.voice`) |
 | `list` | records of `collection`, newest first, showing `fields`; a long press on a row opens an editor for the record (every declared field — a field some form asks as a scale, or a coded field with valueLabels, gets buttons while its value is one of the steps; Save, Delete with confirmation, Cancel), except for computed collections; optional `limit` keeps only that many newest (1 makes a status line); an empty list draws nothing |
 | `chart` | number `series` of `collection` in time order, one bar per record, newest on the right; a day without a value is an empty cell; all series of one chart share the same days, so the days line up; dates sit under the bars where there is room; at most the newest 90 days are drawn, or the newest `days` when given (e.g. 7 for hourly records); bars are scaled to the days drawn; bars too many for their gaps touch |
 | `button` | `navigate` to a screen |
@@ -127,7 +127,7 @@ Agent code talks to a `ModelProvider` interface (messages + tool use + streaming
 | Adapter | Covers |
 |---|---|
 | Anthropic SDK | Claude API, Claude in Microsoft Foundry, Bedrock, Vertex |
-| OpenAI-compatible | OpenAI, OpenRouter, many proxies, local servers |
+| OpenAI Responses API (`createOpenAiProvider`) | OpenAI; an app may name it as its only service (`SelfDevApp`'s `ai`) |
 | Platform proxy | the platform author's hosted service with its own billing (offered, never required) |
 
 Keys live in native secure storage. Claude subscription credentials of end users must not be routed

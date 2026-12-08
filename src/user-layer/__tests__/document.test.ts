@@ -132,6 +132,32 @@ describe('validateLayer', () => {
     expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'fields', 1, 'field']]);
   });
 
+  describe('a text input with a voice recording field', () => {
+    const withAudio = (audioField: string, def: unknown = { type: 'text' }) => {
+      const layer = sampleLayer();
+      if (def) layer.collections.diary.fields[audioField] = def;
+      layer.screens.today.body[1].fields[1].audioField = audioField;
+      return layer;
+    };
+    const at = ['screens', 'today', 'body', 1, 'fields', 1, 'audioField'];
+
+    it('accepts a text field of the same collection for the recordings', () => {
+      expect(errorPaths(withAudio('noteAudio'))).toEqual([]);
+    });
+
+    it('rejects a recording field the collection does not define', () => {
+      expect(errorPaths(withAudio('noteAudio', null))).toEqual([at]);
+    });
+
+    it('rejects a recording field that is not text', () => {
+      expect(errorPaths(withAudio('noteAudio', { type: 'number' }))).toEqual([at]);
+    });
+
+    it('rejects keeping the recordings in a field the form also asks', () => {
+      expect(errorPaths(withAudio('note'))).toEqual([at]);
+    });
+  });
+
   it('rejects a chart series that is not a number field', () => {
     const layer = sampleLayer();
     layer.screens.history.body[0].series = ['mood', 'note', 'missing'];

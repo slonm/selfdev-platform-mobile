@@ -9,6 +9,7 @@ import { openKeyValue } from '../../data/sql-store';
 import type { SqlDatabase } from '../../data/sql';
 import type { UserLayer } from '../../user-layer/document';
 import { accept, createHistory, propose } from '../../user-layer/history';
+import type { VoiceRecording } from '../../voice/voice';
 import { SelfDevApp, type AiSettings, type PlatformServices, type UpdatesView } from '../SelfDevApp';
 
 const layer: UserLayer = {
@@ -55,6 +56,28 @@ const proposeTurn: Turn = {
   stop: 'tool_calls',
 };
 const doneTurn: Turn = { message: { role: 'assistant', content: [{ type: 'text', text: 'Added a Trends tab.' }] }, stop: 'end' };
+
+const dictated: UserLayer = {
+  ...layer,
+  collections: { diary: { fields: { ...layer.collections.diary!.fields, noteAudio: { type: 'text' } } } },
+  screens: {
+    ...layer.screens,
+    today: {
+      title: 'Today',
+      body: [
+        { type: 'form', collection: 'diary', submitLabel: 'Save', fields: [{ type: 'textInput', field: 'note', label: 'Note', audioField: 'noteAudio' }] },
+      ],
+    },
+  },
+};
+
+function recording(): VoiceRecording {
+  const recorder = { start: async () => {}, stop: async () => 'file:///audio/1.m4a', cancel: async () => {} };
+  return { useRecorder: () => recorder, discard: async () => {} };
+}
+
+const transcribed = (text: string) => ({ ok: true, status: 200, json: async () => ({ text }) }) as unknown as Response;
+const sentKey = (spy: jest.SpyInstance) => (spy.mock.calls.at(-1)?.[1] as { headers: Record<string, string> }).headers.Authorization;
 
 async function savedHistory(db: SqlDatabase) {
   return (await openKeyValue(db)).get('layer-history') as Promise<{ unfinishedLaunches: number; accepted: number[] }>;
@@ -295,6 +318,14 @@ describe('SelfDevApp', () => {
     expect(await screen.findByText('Выполняется…')).toBeOnTheScreen();
   });
 
+  it("offers dictation in the app's words when the platform services include voice input", async () => {
+    const s = services(nodeSqlite()).services;
+    s.voice = recording();
+    await render(<SelfDevApp defaultLayer={dictated} services={s} strings={{ dictate: 'Надиктовать' }} />);
+
+    expect(await screen.findByRole('button', { name: 'Надиктовать: Note' })).toBeOnTheScreen();
+  });
+
   it('restores the layer saved by an earlier run', async () => {
     const db = nodeSqlite();
     await (await openKeyValue(db)).set('layer-history', accept(propose(createHistory(layer), proposed)));
@@ -513,6 +544,149 @@ describe('SelfDevApp', () => {
 
     expect(s.secrets.get('ai-api-key')).toBe('sk-test');
     expect(screen.getByLabelText('Message')).toBeOnTheScreen();
+  });
+
+  it('offers OpenAI as a model service, with its own default model', async () => {
+    const s = services(nodeSqlite());
+    const user = userEvent.setup();
+    await render(<SelfDevApp defaultLayer={layer} services={s.services} />);
+    await user.press(await screen.findByRole('button', { name: 'AI' }));
+
+    await user.press(screen.getByRole('button', { name: 'OpenAI' }));
+
+    expect(screen.getByLabelText('Model')).toHaveDisplayValue('gpt-6.2-sol');
+  });
+
+  it('keeps a typed model when the chosen service is tapped again', async () => {
+    const user = userEvent.setup();
+    await render(<SelfDevApp defaultLayer={layer} services={services(nodeSqlite()).services} />);
+    await user.press(await screen.findByRole('button', { name: 'AI' }));
+
+    await user.clear(screen.getByLabelText('Model'));
+    await user.type(screen.getByLabelText('Model'), 'claude-opus-5-5');
+    await user.press(screen.getByRole('button', { name: 'Claude API' }));
+
+    expect(screen.getByLabelText('Model')).toHaveDisplayValue('claude-opus-5-5');
+  });
+
+  describe('an app that names its model service', () => {
+    const openai: AiSettings = { provider: 'openai', model: 'gpt-6.2-sol' };
+    let fetchSpy: jest.SpyInstance;
+    beforeEach(() => {
+      fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue(transcribed('walked'));
+    });
+    afterEach(() => fetchSpy.mockRestore());
+
+    async function start(s: ReturnType<typeof services>, opts: { settings?: AiSettings; key?: string } = {}) {
+      const db = nodeSqlite();
+      if (opts.settings) await (await openKeyValue(db)).set('ai-settings', opts.settings);
+      if (opts.key) s.secrets.set('ai-api-key', opts.key);
+      s.services.openDatabase = async () => db;
+      s.services.voice = recording();
+      const user = userEvent.setup();
+      await render(<SelfDevApp defaultLayer={dictated} services={s.services} ai={openai} />);
+      await screen.findByRole('header', { name: 'Today' });
+      return user;
+    }
+
+    it('asks only for the key and talks to that service', async () => {
+      const s = services(nodeSqlite(), [doneTurn]);
+      const user = await start(s);
+
+      await user.press(screen.getByRole('button', { name: 'AI' }));
+      expect(screen.queryByRole('button', { name: 'Claude API' })).toBeNull();
+      expect(screen.queryByLabelText('Model')).toBeNull();
+      await user.type(screen.getByLabelText('API key'), 'sk-open');
+      await user.press(screen.getByRole('button', { name: 'Save' }));
+      await user.type(screen.getByLabelText('Message'), 'hi');
+      await user.press(screen.getByRole('button', { name: 'Send' }));
+
+      await screen.findByText('Added a Trends tab.');
+      expect(s.providers).toEqual([{ settings: openai, key: 'sk-open' }]);
+    });
+
+    it("uses the app's model over one saved before", async () => {
+      const s = services(nodeSqlite(), [doneTurn]);
+      const user = await start(s, { settings: { provider: 'openai', model: 'gpt-6-luna' }, key: 'sk-open' });
+
+      await askAgent(user, 'hi');
+
+      await screen.findByText('Added a Trends tab.');
+      expect(s.providers).toEqual([{ settings: openai, key: 'sk-open' }]);
+    });
+
+    it('asks for a new key when the saved one belongs to another service', async () => {
+      const user = await start(services(nodeSqlite()), {
+        settings: { provider: 'foundry', model: 'claude-sonnet-5-5', resource: 'my-resource' },
+        key: 'sk-azure',
+      });
+
+      await user.press(screen.getByRole('button', { name: 'AI' }));
+
+      expect(screen.getByLabelText('API key')).toBeOnTheScreen();
+    });
+
+    it("transcribes dictation with the chat's OpenAI key", async () => {
+      const user = await start(services(nodeSqlite()), { settings: openai, key: 'sk-open' });
+
+      await user.press(screen.getByRole('button', { name: 'Dictate: Note' }));
+      await user.press(screen.getByRole('button', { name: 'Stop: Note' }));
+
+      await waitFor(() => expect(screen.getByLabelText('Note').props.value).toBe('walked'));
+      expect(sentKey(fetchSpy)).toBe('Bearer sk-open');
+    });
+
+    it('makes a key entered for dictation the chat key too', async () => {
+      const s = services(nodeSqlite());
+      const user = await start(s, { settings: { provider: 'anthropic', model: 'claude-sonnet-5-5' }, key: 'sk-ant' });
+
+      await user.press(screen.getByRole('button', { name: 'Dictate: Note' }));
+      await user.press(screen.getByRole('button', { name: 'Stop: Note' }));
+      await user.type(await screen.findByLabelText('OpenAI API key for transcription'), 'sk-new');
+      await user.press(screen.getByRole('button', { name: 'Save key' }));
+      await waitFor(() => expect(screen.getByLabelText('Note').props.value).toBe('walked'));
+      await user.press(screen.getByRole('button', { name: 'AI' }));
+
+      expect(sentKey(fetchSpy)).toBe('Bearer sk-new');
+      await user.type(await screen.findByLabelText('Message'), 'hi');
+      await user.press(screen.getByRole('button', { name: 'Send' }));
+      await waitFor(() => expect(s.providers).toEqual([{ settings: openai, key: 'sk-new' }]));
+    });
+  });
+
+  it('keeps a separate OpenAI key for dictation when the chat uses another service', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue(transcribed('walked'));
+    const s = services(nodeSqlite());
+    s.secrets.set('ai-api-key', 'sk-ant');
+    s.services.voice = recording();
+    const user = userEvent.setup();
+    await render(<SelfDevApp defaultLayer={dictated} services={s.services} />);
+
+    await user.press(await screen.findByRole('button', { name: 'Dictate: Note' }));
+    await user.press(screen.getByRole('button', { name: 'Stop: Note' }));
+    await user.type(await screen.findByLabelText('OpenAI API key for transcription'), 'sk-voice');
+    await user.press(screen.getByRole('button', { name: 'Save key' }));
+    await waitFor(() => expect(screen.getByLabelText('Note').props.value).toBe('walked'));
+
+    expect(s.secrets.get('ai-api-key')).toBe('sk-ant');
+    expect(sentKey(fetchSpy)).toBe('Bearer sk-voice');
+    fetchSpy.mockRestore();
+  });
+
+  it('says so when the answer was cut off or refused, instead of showing nothing', async () => {
+    const cut: Turn = { message: { role: 'assistant', content: [] }, stop: 'max_tokens' };
+    const refused: Turn = { message: { role: 'assistant', content: [] }, stop: 'refusal' };
+    const s = services(nodeSqlite(), [cut, refused]);
+    s.secrets.set('ai-api-key', 'sk-test');
+    const user = userEvent.setup();
+    await render(<SelfDevApp defaultLayer={layer} services={s.services} />);
+    await screen.findByRole('header', { name: 'Today' });
+
+    await askAgent(user, 'rebuild everything');
+    expect(await screen.findByText('The answer was cut off before it was finished.')).toBeOnTheScreen();
+    await user.type(screen.getByLabelText('Message'), 'again');
+    await user.press(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('The model declined to answer.')).toBeOnTheScreen();
   });
 
   describe('with a configured agent', () => {

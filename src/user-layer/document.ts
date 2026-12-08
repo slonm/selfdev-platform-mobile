@@ -76,6 +76,11 @@ const textInputSchema = z.strictObject({
   field: z.string(),
   label: z.string(),
   multiline: z.boolean().optional(),
+  /**
+   * A text field of the same collection that keeps the voice recordings dictated into this input
+   * (file URIs, one per line); with it the input offers dictation when the app provides voice input.
+   */
+  audioField: z.string().optional(),
 });
 
 const inputSchema = z.discriminatedUnion('type', [scaleSchema, textInputSchema]);
@@ -268,6 +273,14 @@ function checkReferences(layer: UserLayer, actions: readonly string[]): Validati
             );
           } else if (node.fields.findIndex((other) => other.field === input.field) < f) {
             fail([...at, 'fields', f, 'field'], `"${input.field}" already has an input in this form`);
+          }
+          if (input.type === 'textInput' && input.audioField !== undefined) {
+            const audio = input.audioField;
+            if (fieldType(node.collection, audio) !== 'text') {
+              fail([...at, 'fields', f, 'audioField'], `"${audio}" is not a text field of "${node.collection}"`);
+            } else if (node.fields.some((other) => other.field === audio)) {
+              fail([...at, 'fields', f, 'audioField'], `"${audio}" is also asked by this form`);
+            }
           }
         });
       } else if (node.type === 'stopwatch') {

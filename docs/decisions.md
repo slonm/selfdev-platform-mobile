@@ -66,3 +66,36 @@ incl. Microsoft Foundry/Bedrock/Vertex; OpenAI-compatible; platform proxy). See
 
 `selfdev-platform-mobile` (a web counterpart will be `selfdev-platform-web`). Public repository.
 Nothing is pushed until the idea is bootstrapped locally.
+
+## 2026-12-08 — Dictation into text inputs, transcribed by OpenAI
+
+**Context.** The first app's owner wants every free-text answer either typed or dictated, with the
+recording kept next to the transcript; ChatGPT-grade Russian recognition was the bar. Claude's API
+has no speech-to-text; on-device options (Android's recogniser, whisper.rn) need a new APK and are
+weaker on Russian.
+**Decision.** Accepted (user). A `textInput` may name an `audioField`; when the app passes a
+`VoiceRecording` (`PlatformServices.voice`), the input shows a dictate button. The recorder is the
+app's (a React hook, so this package needs no audio dependency); the shell transcribes with
+`createOpenAiTranscriber` (model `gpt-transcribe`, the person's own OpenAI key, asked for inline on
+first use). While the agent uses OpenAI, dictation shares its key and a key entered under a field
+becomes the agent's key; otherwise dictation keeps its own (`openai-api-key`).
+Each recording's URI is written to `audioField` before transcription, so a failed transcription
+loses no audio.
+One recording, transcription or key save runs at a time per form; leaving a form unsaved cancels
+its running recording and has the app `discard` its recordings, as its typed text is dropped. A
+transcription with no answer in two minutes is aborted, and a key OpenAI refuses (401) is asked
+for again. The record editor does not show audio fields, and keeps them on save.
+**Consequences.** Audio leaves the device only on the person's tap, to OpenAI. Apps own the audio
+files and decide whether their backups include them; deleting a record leaves its file.
+
+## 2026-12-08 — OpenAI as an agent service; an app may name its service
+
+**Context.** The first app's owner did not want two AI accounts once dictation needed OpenAI.
+**Decision.** Accepted (user). `createOpenAiProvider` adapts the Responses API by plain fetch,
+statelessly (`store: false`, encrypted reasoning resent with each turn). The settings form offers
+OpenAI next to Claude API and Foundry. `SelfDevApp`'s `ai` prop names an app's service and model:
+the form then asks only for the key, the app's settings win over saved ones, and a key saved for
+another service is asked for again. Output is capped at 64 000 tokens, reasoning included (the
+model allows 128 000); a cut-off or refused answer is said on the agent screen.
+**Consequences.** One OpenAI key serves the agent and dictation. The Anthropic adapters stay for
+apps that choose Claude.
