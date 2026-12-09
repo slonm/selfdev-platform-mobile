@@ -38,7 +38,12 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
  * the input's text. Leaving the form cancels a running recording and discards the recordings of an
  * unsaved record, as its typed text is dropped; `reset` marks them saved.
  */
-export function useDictation(recorder: VoiceRecorder | undefined, voice: VoiceInput | undefined, setValues: SetValues) {
+export function useDictation(
+  recorder: VoiceRecorder | undefined,
+  voice: VoiceInput | undefined,
+  setValues: SetValues,
+  keyElsewhere?: string
+) {
   const [active, setActive] = useState<{ field: string; phase: Phase } | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<Record<string, string>>({});
@@ -78,6 +83,15 @@ export function useDictation(recorder: VoiceRecorder | undefined, voice: VoiceIn
     }
   };
 
+  /** The error to show for `e`; a missing key is asked for under the field, or pointed elsewhere. */
+  const keyProblem = (field: string, e: unknown): string | undefined => {
+    if (!(e instanceof MissingVoiceKeyError)) return message(e);
+    const refused = e instanceof InvalidVoiceKeyError ? message(e) : undefined;
+    if (keyElsewhere !== undefined) return refused === undefined ? keyElsewhere : `${refused}. ${keyElsewhere}`;
+    setKeyFor(field);
+    return refused;
+  };
+
   const transcribeNow = async (field: string, uri: string) => {
     if (!voice) return;
     setActive({ field, phase: 'transcribing' });
@@ -86,9 +100,7 @@ export function useDictation(recorder: VoiceRecorder | undefined, voice: VoiceIn
       if (text) setValues((v) => ({ ...v, [field]: joined(v[field], text, ' ') }));
       note(field, undefined, undefined);
     } catch (e) {
-      if (e instanceof MissingVoiceKeyError) setKeyFor(field);
-      const askedOnly = e instanceof MissingVoiceKeyError && !(e instanceof InvalidVoiceKeyError);
-      note(field, askedOnly ? undefined : message(e), uri);
+      note(field, keyProblem(field, e), uri);
     } finally {
       setActive(null);
     }
@@ -104,9 +116,8 @@ export function useDictation(recorder: VoiceRecorder | undefined, voice: VoiceIn
         setValues((v) => merged(v, answers));
         setErrors(({ [field]: _, ...rest }) => rest);
       } catch (e) {
-        if (e instanceof MissingVoiceKeyError) setKeyFor(field);
-        const askedOnly = e instanceof MissingVoiceKeyError && !(e instanceof InvalidVoiceKeyError);
-        setErrors(({ [field]: _, ...rest }) => (askedOnly ? rest : { ...rest, [field]: message(e) }));
+        const error = keyProblem(field, e);
+        setErrors(({ [field]: _, ...rest }) => (error === undefined ? rest : { ...rest, [field]: error }));
       } finally {
         setActive(null);
       }
@@ -117,6 +128,12 @@ export function useDictation(recorder: VoiceRecorder | undefined, voice: VoiceIn
       if (!recorder) return;
       setActive({ field: t.field, phase: 'starting' });
       try {
+        // The key is entered on another screen, and leaving this one would discard the recording.
+        if (keyElsewhere !== undefined && voice?.hasKey && !(await voice.hasKey())) {
+          setActive(null);
+          note(t.field, keyElsewhere, undefined);
+          return;
+        }
         await recorder.start();
         recording.current = true;
         note(t.field, undefined, undefined);

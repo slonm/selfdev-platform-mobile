@@ -55,6 +55,14 @@ describe('sorting one free answer into a form', () => {
     });
   });
 
+  it('tells the model to put what answers no question into a comment question, so nothing told is lost', async () => {
+    const { fill, sent } = setup(answered({}));
+
+    await fill('…', questions);
+
+    expect(sent[0]!.body.instructions).toMatch(/answers no question.*comment/);
+  });
+
   it('asks for little reasoning, as sorting is not hard', async () => {
     const { fill, sent } = setup(answered({}));
 

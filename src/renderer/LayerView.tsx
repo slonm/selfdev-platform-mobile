@@ -315,7 +315,7 @@ function VoiceFormView({ voice, ...props }: FormProps & { voice: Dictation }) {
 
 function FormView({ node, store, fields, run, voice, recorder }: FormProps & { voice?: Dictation; recorder?: VoiceRecorder }) {
   const [values, setValues] = useState<Record<string, FieldValue>>({});
-  const dictation = useDictation(recorder, voice?.input, setValues);
+  const dictation = useDictation(recorder, voice?.input, setValues, voice?.labels.keyElsewhere);
   const running = !!run.state?.running;
   const set = (field: string, value: FieldValue) => setValues((v) => ({ ...v, [field]: value }));
   const empty = Object.values(values).every((v) => v === '');

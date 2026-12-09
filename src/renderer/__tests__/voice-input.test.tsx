@@ -357,6 +357,37 @@ describe('dictating into a text input', () => {
   });
 });
 
+describe('a key kept on another screen', () => {
+  const elsewhere = { ...labels, keyElsewhere: 'No key: enter it in settings.' };
+
+  it('does not start recording without a key, so nothing dictated is lost on the way to settings', async () => {
+    const { voice, calls } = fakeVoice();
+    voice.hasKey = async () => false;
+    const store = createMemoryStore(() => 1000);
+    const user = userEvent.setup();
+    await render(<LayerView layer={layer} store={store} voice={{ input: voice, labels: elsewhere }} />);
+
+    await user.press(dictate());
+
+    expect(await screen.findByText('No key: enter it in settings.')).toBeOnTheScreen();
+    expect(calls).toEqual([]);
+    expect(screen.queryByLabelText('OpenAI key')).toBeNull();
+  });
+
+  it('records as usual once a key is there', async () => {
+    const { voice, calls } = fakeVoice();
+    voice.hasKey = async () => true;
+    const store = createMemoryStore(() => 1000);
+    const user = userEvent.setup();
+    await render(<LayerView layer={layer} store={store} voice={{ input: voice, labels: elsewhere }} />);
+
+    await user.press(dictate());
+    await user.press(await screen.findByRole('button', { name: 'Stop: Note' }));
+
+    await waitFor(() => expect(calls).toEqual(['start', 'stop', 'transcribe file:///audio/1.m4a']));
+  });
+});
+
 describe('answering a whole form in one text', () => {
   const storyLayer: UserLayer = {
     schemaVersion: 1,

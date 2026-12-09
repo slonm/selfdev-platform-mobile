@@ -139,3 +139,20 @@ describe('createGroqTranscriber', () => {
     );
   });
 });
+
+describe('the uploaded file', () => {
+  it("sends the app's own file object for the recording when the app gives one", async () => {
+    const parts: [string, unknown][] = [];
+    const file = { uri: 'file:///a/1.m4a', bytes: async () => new Uint8Array([1]) };
+    const transcribe = createGroqTranscriber({
+      getKey: async () => 'gsk',
+      fileOf: (uri) => (uri === file.uri ? file : null),
+      form: () => ({ append: (name: string, value: unknown) => void parts.push([name, value]) }),
+      fetch: async () => ({ ok: true, status: 200, json: async () => ({ text: 'ok' }) }),
+    });
+
+    await transcribe('file:///a/1.m4a');
+
+    expect(parts[0]).toEqual(['file', file]);
+  });
+});

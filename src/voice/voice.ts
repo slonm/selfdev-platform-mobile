@@ -17,6 +17,8 @@ export type VoiceRecording = {
   languages?: string[];
   /** Who transcribes and sorts: OpenAI (default, sharing the agent's key) or Groq (its own key). */
   service?: 'openai' | 'groq';
+  /** The upload part for a recording; see `createOpenAiTranscriber`'s `fileOf`. */
+  fileOf?: (uri: string) => unknown;
 };
 
 /**
@@ -27,6 +29,8 @@ export type VoiceInput = VoiceRecording & {
   transcribe(uri: string): Promise<string>;
   fill(text: string, questions: FillQuestion[]): Promise<FillAnswers>;
   saveKey(key: string): Promise<void>;
+  /** Whether a key is saved; with `keyElsewhere`, no recording starts without one. */
+  hasKey?(): Promise<boolean>;
 };
 
 /** Words of the dictation controls under a text input. */
@@ -39,4 +43,6 @@ export type VoiceLabels = {
   keySave: string;
   sort: string;
   sorting: string;
+  /** Said under the field when the key is missing or refused, instead of asking for it there. */
+  keyElsewhere?: string;
 };

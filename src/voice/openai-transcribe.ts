@@ -29,6 +29,11 @@ type TranscriberDeps = {
   ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
   /** Builds the multipart body; React Native's FormData by default. */
   form?: () => Form;
+  /**
+   * The file part for a recording's URI. Expo's fetch sends only strings, Blobs and objects with
+   * `bytes()` (an expo-file-system `File`); without it the part is React Native's `{ uri, name, type }`.
+   */
+  fileOf?: (uri: string) => unknown;
   languages?: string[];
   timeoutMs?: number;
 };
@@ -57,7 +62,7 @@ function transcriber(service: (typeof SERVICES)[keyof typeof SERVICES], deps: Tr
     const key = await deps.getKey();
     if (!key) throw new MissingVoiceKeyError();
     const body = form();
-    body.append('file', { uri, name: uri.slice(uri.lastIndexOf('/') + 1), type: 'audio/m4a' });
+    body.append('file', deps.fileOf ? deps.fileOf(uri) : { uri, name: uri.slice(uri.lastIndexOf('/') + 1), type: 'audio/m4a' });
     body.append('model', service.model);
     const languages = deps.languages ?? [];
     if (service.languages === 'all') for (const language of languages) body.append('languages[]', language);

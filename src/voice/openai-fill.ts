@@ -13,6 +13,8 @@ const INSTRUCTIONS = [
   'Answer a question only from what the text says or clearly implies; otherwise null. Never guess.',
   'A scale answer is one of its whole steps. A text answer keeps the words and language of the text,',
   'only the part about that question.',
+  'Whatever the text says that answers no question goes, in its own words, into a comment or notes',
+  'question if the form has one.',
 ].join(' ');
 
 function describe(q: FillQuestion): string {

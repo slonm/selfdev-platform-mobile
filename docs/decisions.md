@@ -126,3 +126,17 @@ sharing the agent's key.
 **Consequences.** Two keys when the agent uses OpenAI. Groq's free tier is rate-limited (about
 2 000 transcriptions and 1 000 sortings a day, 8 000 tokens a minute for sorting); a 429 shows
 Groq's own message. Groq does not retain inference requests by default.
+
+## 2026-12-09 — The app gives the upload part; Groq's key lives on the AI screen
+
+**Context.** On the phone every transcription failed with "Unsupported FormDataPart implementation":
+Expo 57 replaces the global `fetch` with its own, which sends only strings, Blobs and objects with
+`bytes()`, not React Native's `{ uri, name, type }` file part. The owner also found the key asked
+under a text field an unexpected place.
+**Decision.** Accepted (user). `VoiceRecording.fileOf(uri)` gives the upload part (an Expo app
+returns an expo-file-system `File`); without it the old part is sent. With Groq, the AI screen has
+its own key row (saved or not, replace), and a missing or refused key is said under the field with
+a pointer there instead of a key input. The sorting instructions send whatever answers no question
+to a comment question when the form has one.
+**Consequences.** Without a key no recording starts (`VoiceInput.hasKey`), so nothing dictated is
+lost on the way to the AI screen; answers already given on an unsaved form still are, as always.

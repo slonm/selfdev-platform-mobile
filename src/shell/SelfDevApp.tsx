@@ -113,6 +113,9 @@ export const defaultStrings = {
   voiceKey: 'OpenAI API key for transcription',
   voiceKeySave: 'Save key',
   groqKey: 'Groq API key',
+  groqKeySave: 'Save Groq key',
+  groqKeySaved: 'Groq key saved',
+  groqKeyMissing: 'No Groq API key: enter it on the AI screen.',
   sortIntoQuestions: 'Sort into questions',
   sorting: 'Sorting…',
 };
@@ -401,7 +404,8 @@ export function SelfDevApp({
                   stop: strings.dictateStop,
                   transcribing: strings.transcribing,
                   retry: strings.transcribeAgain,
-                  keyPrompt: services.voice?.service === 'groq' ? strings.groqKey : strings.voiceKey,
+                  keyPrompt: strings.voiceKey,
+                  keyElsewhere: services.voice?.service === 'groq' ? strings.groqKeyMissing : undefined,
                   keySave: strings.voiceKeySave,
                   sort: strings.sortIntoQuestions,
                   sorting: strings.sorting,
@@ -445,9 +449,15 @@ function withTranscription(recording: VoiceRecording, kv: KeyValue, secrets: Sec
     const getGroqKey = () => secrets.get(GROQ_KEY);
     return {
       ...recording,
-      transcribe: createGroqTranscriber({ getKey: getGroqKey, fetch: (url, init) => fetch(url, init as RequestInit), languages: recording.languages }),
+      transcribe: createGroqTranscriber({
+        getKey: getGroqKey,
+        fetch: (url, init) => fetch(url, init as RequestInit),
+        languages: recording.languages,
+        fileOf: recording.fileOf,
+      }),
       fill: createGroqFormFiller({ getKey: getGroqKey, fetch: (url, init) => fetch(url, init) }),
       saveKey: (key) => secrets.set(GROQ_KEY, key),
+      hasKey: async () => !!(await getGroqKey()),
     };
   }
   return {
@@ -456,6 +466,7 @@ function withTranscription(recording: VoiceRecording, kv: KeyValue, secrets: Sec
       getKey,
       fetch: (url, init) => fetch(url, init as RequestInit),
       languages: recording.languages,
+      fileOf: recording.fileOf,
     }),
     fill: createOpenAiFormFiller({
       getKey,
@@ -583,6 +594,7 @@ function AgentScreen(props: {
         </View>
       )}
       <NativeUpdateRow update={props.nativeUpdate} strings={strings} />
+      {services.voice?.service === 'groq' && <GroqKeyRow secrets={services.secrets} strings={strings} />}
       {settings && apiKey === null ? (
         <SettingsForm
           initial={settings}
@@ -711,6 +723,40 @@ function SettingsForm({
       <Text style={styles.label}>{strings.apiKey}</Text>
       <TextInput accessibilityLabel={strings.apiKey} value={key} onChangeText={setKey} secureTextEntry autoCapitalize="none" style={styles.input} />
       <SmallButton label={strings.save} disabled={!ready} onPress={() => onSave(s, key.trim())} />
+    </View>
+  );
+}
+
+/** Dictation's own Groq key, kept apart from the agent's: whether one is saved, and a field to replace it. */
+function GroqKeyRow({ secrets, strings }: { secrets: PlatformServices['secrets']; strings: ShellStrings }) {
+  const [saved, setSaved] = useState(false);
+  const [key, setKey] = useState('');
+  useEffect(() => {
+    void secrets.get(GROQ_KEY).then((k) => setSaved(!!k));
+  }, [secrets]);
+  return (
+    <View style={styles.form}>
+      <Text style={styles.label}>{strings.groqKey}</Text>
+      <TextInput
+        accessibilityLabel={strings.groqKey}
+        value={key}
+        onChangeText={setKey}
+        secureTextEntry
+        autoCapitalize="none"
+        style={styles.input}
+      />
+      {saved && <Text style={styles.hint}>{strings.groqKeySaved}</Text>}
+      <SmallButton
+        label={strings.groqKeySave}
+        disabled={!key.trim()}
+        onPress={() => {
+          void secrets.set(GROQ_KEY, key.trim()).then(
+            () => setSaved(true),
+            () => setSaved(false)
+          );
+          setKey('');
+        }}
+      />
     </View>
   );
 }

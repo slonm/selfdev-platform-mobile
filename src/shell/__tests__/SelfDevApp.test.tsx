@@ -720,18 +720,27 @@ describe('SelfDevApp', () => {
     await (await openKeyValue(db)).set('ai-settings', { provider: 'openai', model: 'gpt-6.2-sol' });
     const s = services(db);
     s.secrets.set('ai-api-key', 'sk-open');
-    s.services.voice = { ...recording(), service: 'groq' };
+    const fileOf = jest.fn(() => ({ bytes: async () => new Uint8Array([1]) }));
+    s.services.voice = { ...recording(), service: 'groq', fileOf };
     const user = userEvent.setup();
     await render(<SelfDevApp defaultLayer={dictated} services={s.services} />);
 
     await user.press(await screen.findByRole('button', { name: 'Dictate: Note' }));
+    expect(await screen.findByText('No Groq API key: enter it on the AI screen.')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Groq API key')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Transcribe again: Note' })).toBeNull();
+    await user.press(screen.getByRole('button', { name: 'AI' }));
+    await user.type(screen.getByLabelText('Groq API key'), 'gsk-new');
+    await user.press(screen.getByRole('button', { name: 'Save Groq key' }));
+    expect(await screen.findByText('Groq key saved')).toBeOnTheScreen();
+    await user.press(screen.getByRole('button', { name: 'Back' }));
+    await user.press(await screen.findByRole('button', { name: 'Dictate: Note' }));
     await user.press(screen.getByRole('button', { name: 'Stop: Note' }));
-    await user.type(await screen.findByLabelText('Groq API key'), 'gsk-new');
-    await user.press(screen.getByRole('button', { name: 'Save key' }));
     await waitFor(() => expect(screen.getByLabelText('Note').props.value).toBe('walked'));
 
     expect(fetchSpy.mock.calls.at(-1)![0]).toBe('https://api.groq.com/openai/v1/audio/transcriptions');
     expect(sentKey(fetchSpy)).toBe('Bearer gsk-new');
+    expect(fileOf).toHaveBeenCalledWith('file:///audio/1.m4a');
     expect(s.secrets.get('groq-api-key')).toBe('gsk-new');
     expect(s.secrets.get('ai-api-key')).toBe('sk-open');
     fetchSpy.mockRestore();
