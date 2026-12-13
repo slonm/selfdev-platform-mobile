@@ -267,6 +267,55 @@ describe('capturing one note', () => {
     expect(store.list('notes')[0]!.values).toMatchObject({ text: 'прогулка дала сил', idea: 0, forces: 0 });
   });
 
+  it('opens the form a confirmed class names, without asking first', async () => {
+    const layered = JSON.parse(JSON.stringify(layer));
+    layered.screens.now = { title: 'Состояние сейчас', body: [{ type: 'text', value: 'Как ты сейчас?' }] };
+    layered.screens.say.body[0].labels[1].then = { screen: 'now' };
+    const { voice } = fakeVoice();
+    const store = createMemoryStore(() => 1000);
+    const user = userEvent.setup();
+    await render(<LayerView layer={layered} store={store} voice={{ input: voice, labels }} />);
+
+    await user.press(record());
+    await user.press(stopIt());
+    await waitFor(() => expect(box('Forces')).toBeOnTheScreen());
+    await user.press(screen.getByRole('button', { name: 'Save note' }));
+
+    await waitFor(() => expect(screen.getByText('Как ты сейчас?')).toBeOnTheScreen());
+  });
+
+  it('stays put when the person unticked that class, which is how they say no', async () => {
+    const layered = JSON.parse(JSON.stringify(layer));
+    layered.screens.now = { title: 'Состояние сейчас', body: [{ type: 'text', value: 'Как ты сейчас?' }] };
+    layered.screens.say.body[0].labels[1].then = { screen: 'now' };
+    const { voice } = fakeVoice();
+    const store = createMemoryStore(() => 1000);
+    const user = userEvent.setup();
+    await render(<LayerView layer={layered} store={store} voice={{ input: voice, labels }} />);
+
+    await user.press(record());
+    await user.press(stopIt());
+    await waitFor(() => expect(box('Forces')).toBeOnTheScreen());
+    await user.press(box('Forces'));
+    await user.press(screen.getByRole('button', { name: 'Save note' }));
+
+    await waitFor(() => expect(store.list('notes')[0]!.values.state).toBe('confirmed'));
+    expect(screen.queryByText('Как ты сейчас?')).toBeNull();
+  });
+
+  it('stays put when no class names a form', async () => {
+    const { voice } = fakeVoice();
+    const { store, user } = await setup(voice);
+
+    await user.press(record());
+    await user.press(stopIt());
+    await waitFor(() => expect(box('Forces')).toBeOnTheScreen());
+    await user.press(screen.getByRole('button', { name: 'Save note' }));
+
+    await waitFor(() => expect(store.list('notes')[0]!.values.state).toBe('confirmed'));
+    expect(screen.getByRole('button', { name: 'Record' })).toBeOnTheScreen();
+  });
+
   it('offers nothing to record when the app gives no voice input', async () => {
     await setup();
 

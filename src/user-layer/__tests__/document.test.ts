@@ -639,6 +639,20 @@ describe('validateLayer', () => {
       expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'prefillFrom', 'collection']]);
     });
 
+    it('accepts a limit on how many records are read', () => {
+      const layer = withPrefill();
+      layer.screens.today.body[1].prefillFrom.limit = 3;
+
+      expect(validateLayer(layer).ok).toBe(true);
+    });
+
+    it('rejects a limit of none, which would read nothing', () => {
+      const layer = withPrefill();
+      layer.screens.today.body[1].prefillFrom.limit = 0;
+
+      expect(errorPaths(layer)).toContainEqual(['screens', 'today', 'body', 1, 'prefillFrom', 'limit']);
+    });
+
     it('needs at least one field, because an empty list would fill nothing', () => {
       const layer = withPrefill();
       layer.screens.today.body[1].prefillFrom.fields = [];
@@ -765,6 +779,22 @@ describe('validateLayer', () => {
       delete layer.screens.capture.body[0].labels[0].about;
 
       expect(errorPaths(layer)).toContainEqual(['screens', 'capture', 'body', 0, 'labels', 0, 'about']);
+    });
+
+    it('accepts a class that opens a form once the note is saved', () => {
+      const layer = withCapture();
+      layer.screens.capture.body[0].labels[0].then = { screen: 'today' };
+
+      expect(validateLayer(layer).ok).toBe(true);
+    });
+
+    it('rejects an opening that points at a screen which does not exist', () => {
+      const layer = withCapture();
+      layer.screens.capture.body[0].labels[0].then = { screen: 'nowhere' };
+
+      expect(errorPaths(layer)).toEqual([
+        ['screens', 'capture', 'body', 0, 'labels', 0, 'then', 'screen'],
+      ]);
     });
 
     it('leaves the optional fields optional', () => {

@@ -132,6 +132,13 @@ const captureLabelSchema = z.strictObject({
   /** What this class is. It is what the model is told, so it is required and not decorative. */
   about: z.string(),
   payload: z.array(capturePayloadSchema).optional(),
+  /**
+   * The screen to open once a note is saved with this class confirmed. It does not ask: the tick
+   * is the answer, and unticking it is how the person says no — cheaper than being asked every
+   * time. Only for a class that cannot wait: "how I am right now" is answered now or not at all,
+   * while an evening summary is answered in the evening.
+   */
+  then: z.strictObject({ screen: z.string() }).optional(),
 });
 
 /**
@@ -168,7 +175,12 @@ const nodeSchema = z.discriminatedUnion('type', [
      * evening questionnaire uses it to start from the day's notes instead of asking for them twice.
      */
     prefillFrom: z
-      .strictObject({ collection: z.string(), fields: z.array(z.string()).min(1) })
+      .strictObject({
+        collection: z.string(),
+        fields: z.array(z.string()).min(1),
+        /** Reads only this many newest records; without it, all of them. */
+        limit: z.int().positive().optional(),
+      })
       .optional(),
     /** An app action run right after the record is saved, so one button answers and acts. */
     action: z.string().optional(),
@@ -371,6 +383,9 @@ function checkReferences(layer: UserLayer, actions: readonly string[]): Validati
               fail([...path, 'payload', v, 'field'], `"${value.field}" is not a text field of "${node.collection}"`);
             }
           });
+          if (label.then !== undefined && !hasScreen(label.then.screen)) {
+            fail([...path, 'then', 'screen'], `no screen "${label.then.screen}"`);
+          }
         });
         return;
       }

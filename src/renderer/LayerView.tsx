@@ -228,7 +228,7 @@ function NodeView({
       return <StopwatchView node={node} store={store} />;
     case 'capture':
       // Without the app's voice input there is nothing to record with, so the node shows nothing.
-      return voice ? <VoiceCaptureView node={node} store={store} voice={voice} /> : null;
+      return voice ? <VoiceCaptureView node={node} store={store} voice={voice} navigate={navigate} /> : null;
     case 'button':
       return (
         <Pressable accessibilityRole="button" onPress={() => navigate(node.navigate)} style={styles.button}>
@@ -435,9 +435,10 @@ function FormView({ node, store, fields, run, slider, voice, recorder }: FormPro
  * step words takes its field's value words when they name every step (a yes/no flag).
  */
 /** The words another collection already holds, as one text: what a prefill is sorted from. */
-function textOf(store: DataStore, from: { collection: string; fields: string[] }): string {
-  return store
-    .list(from.collection)
+function textOf(store: DataStore, from: { collection: string; fields: string[]; limit?: number }): string {
+  const records = store.list(from.collection);
+  // `list` is oldest first, and a limit means the newest ones: "what I just said", not "what I said first".
+  return (from.limit === undefined ? records : records.slice(-from.limit))
     .map((record) =>
       from.fields
         .map((field) => record.values[field])
@@ -460,7 +461,7 @@ function PrefillButton({
   state,
   label,
 }: {
-  from: { collection: string; fields: string[] };
+  from: { collection: string; fields: string[]; limit?: number };
   store: DataStore;
   questions: FillQuestion[];
   state: DictationState;

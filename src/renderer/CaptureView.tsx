@@ -60,9 +60,27 @@ function confirmedValues(node: CaptureNode, verdicts: LabelVerdict[], picked: Se
 }
 
 /** A capture screen with its own recorder (`useRecorder` is a hook, so it needs its own component). */
-export function VoiceCaptureView({ node, store, voice }: { node: CaptureNode; store: DataStore; voice: Dictation }) {
+export function VoiceCaptureView({
+  node,
+  store,
+  voice,
+  navigate,
+}: {
+  node: CaptureNode;
+  store: DataStore;
+  voice: Dictation;
+  navigate: (id: string) => void;
+}) {
   const recorder = voice.input.useRecorder();
-  return <CaptureView node={node} store={store} voice={voice} recorder={recorder} />;
+  return <CaptureView node={node} store={store} voice={voice} recorder={recorder} navigate={navigate} />;
+}
+
+/**
+ * Where to go once the note is saved: the first confirmed class that names a screen. A class names
+ * one only when it cannot wait, so this is "how I am right now" and nothing else.
+ */
+export function opensAfter(node: CaptureNode, picked: Set<string>): string | undefined {
+  return node.labels.find((label) => picked.has(label.field) && label.then)?.then?.screen;
 }
 
 /**
@@ -78,11 +96,13 @@ function CaptureView({
   store,
   voice,
   recorder,
+  navigate,
 }: {
   node: CaptureNode;
   store: DataStore;
   voice: Dictation;
   recorder: VoiceRecorder;
+  navigate: (id: string) => void;
 }) {
   const [phase, setPhase] = useState<Phase>('idle');
   const [text, setText] = useState('');
@@ -167,12 +187,15 @@ function CaptureView({
 
   const save = () => {
     update({ ...confirmedValues(node, verdicts, picked), ...(node.stateField ? { [node.stateField]: 'confirmed' } : {}) });
+    const next = opensAfter(node, picked);
     row.current = null;
     setPhase('idle');
     setText('');
     setVerdicts([]);
     setPicked(new Set());
     setError('');
+    // No question first: the tick is the answer, and unticking is how the person says no.
+    if (next) navigate(next);
   };
 
   const working = phase === 'transcribing' || phase === 'classifying';

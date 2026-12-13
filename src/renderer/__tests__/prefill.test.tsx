@@ -104,6 +104,22 @@ describe('a form filling itself from what is already written', () => {
     expect(store.list('evening')).toHaveLength(0);
   });
 
+  it('reads only the newest records when a limit is given, which is "what I just said"', async () => {
+    const layered = JSON.parse(JSON.stringify(layer));
+    layered.screens.evening.body[0].prefillFrom.limit = 1;
+    const { voice, asked } = fakeVoice();
+    const store = createMemoryStore(() => 1000);
+    store.add('todaysNotes', { text: 'сказанное раньше' });
+    store.add('todaysNotes', { text: 'сказанное только что' });
+    const user = userEvent.setup();
+    await render(<LayerView layer={layered} store={store} voice={{ input: voice, labels }} />);
+
+    await user.press(prefill());
+
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]!.text).toBe('сказанное только что');
+  });
+
   it('does not offer the button when the day holds nothing yet', async () => {
     const { voice } = fakeVoice();
     await setup([], voice);
