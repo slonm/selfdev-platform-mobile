@@ -1,10 +1,10 @@
 import { act, fireEvent, render, screen, userEvent, waitFor } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { Pressable, StyleSheet, Text } from 'react-native';
 
 import { sampleLayer } from '../../__fixtures__/sample-layer';
 import { createMemoryStore } from '../../data/memory-store';
 import type { UserLayer } from '../../user-layer/document';
-import { LayerView } from '../LayerView';
+import { LayerView, type SliderProps } from '../LayerView';
 
 async function setup() {
   const store = createMemoryStore(() => Date.UTC(2026, 9, 14, 21, 0));
@@ -734,6 +734,259 @@ describe('LayerView', () => {
       await user.press(screen.getByRole('tab', { name: 'Today' }));
 
       expect(screen.getByText('Night saved')).toBeOnTheScreen();
+    });
+  });
+
+  describe('sliders and forms that save on change', () => {
+    const volumeForm: Extract<UserLayer['screens'][string]['body'][number], { type: 'form' }> = {
+      type: 'form',
+      collection: 'volume',
+      saveOnChange: true,
+      action: 'applyVolume',
+      fields: [{ type: 'slider', field: 'level', label: 'Volume', min: 0, max: 10, step: 0.5 }],
+    };
+    const volumeLayer: UserLayer = {
+      ...sampleLayer,
+      collections: { ...sampleLayer.collections, volume: { fields: { level: { type: 'number' } } } },
+      screens: { ...sampleLayer.screens, today: { title: 'Today', body: [volumeForm] } },
+    };
+
+    /** Stands in for the app's native slider: buttons that move the thumb, and one that lets it go. */
+    function FakeSlider({ label, value, onChange, onRelease }: SliderProps) {
+      return (
+        <>
+          <Text>{`thumb ${label} ${value}`}</Text>
+          {[3, 4].map((v) => (
+            <Pressable key={v} accessibilityRole="button" accessibilityLabel={`drag ${label} to ${v}`} onPress={() => onChange(v)} />
+          ))}
+          <Pressable accessibilityRole="button" accessibilityLabel={`let go of ${label}`} onPress={() => onRelease()} />
+        </>
+      );
+    }
+
+    async function open(layer: UserLayer, opts: { slider?: typeof FakeSlider; levels?: number[] } = {}) {
+      const store = createMemoryStore(() => 1);
+      for (const level of opts.levels ?? []) store.add('volume', { level });
+      const ran: unknown[] = [];
+      const actions = {
+        applyVolume: { description: 'x', run: async (ctx: { store: typeof store }) => void ran.push(ctx.store.list('volume').at(-1)?.values) },
+      };
+      const user = userEvent.setup();
+      await render(<LayerView layer={layer} store={store} actions={actions} slider={opts.slider} />);
+      return { store, ran, user };
+    }
+
+    it('starts from the newest record and has no submit button', async () => {
+      await open(volumeLayer, { slider: FakeSlider, levels: [2, 7] });
+
+      expect(screen.getByText('thumb Volume 7')).toBeOnTheScreen();
+      expect(screen.getByText('Volume: 7')).toBeOnTheScreen();
+      expect(screen.getAllByRole('button').map((b) => b.props.accessibilityLabel)).toEqual([
+        'drag Volume to 3',
+        'drag Volume to 4',
+        'let go of Volume',
+      ]);
+    });
+
+    it('saves one record and runs the action once when the slider is let go, not while it moves', async () => {
+      const { store, ran, user } = await open(volumeLayer, { slider: FakeSlider, levels: [7] });
+
+      await user.press(screen.getByRole('button', { name: 'drag Volume to 3' }));
+      await user.press(screen.getByRole('button', { name: 'drag Volume to 4' }));
+      expect(store.list('volume')).toHaveLength(1);
+      expect(screen.getByText('Volume: 4')).toBeOnTheScreen();
+
+      await user.press(screen.getByRole('button', { name: 'let go of Volume' }));
+
+      expect(store.list('volume').map((r) => r.values)).toEqual([{ level: 7 }, { level: 4 }]);
+      await waitFor(() => expect(ran).toEqual([{ level: 4 }]));
+    });
+
+    it('without an app slider, steps with minus and plus buttons, each step saving', async () => {
+      const { store, ran, user } = await open(volumeLayer, { levels: [7] });
+
+      await user.press(screen.getByRole('button', { name: 'Volume +' }));
+      await user.press(screen.getByRole('button', { name: 'Volume −' }));
+      await user.press(screen.getByRole('button', { name: 'Volume −' }));
+
+      expect(store.list('volume').map((r) => r.values.level)).toEqual([7, 7.5, 7, 6.5]);
+      await waitFor(() => expect(ran).toHaveLength(3));
+    });
+
+    it('does not step past the ends of the range', async () => {
+      const { store, user } = await open(volumeLayer, { levels: [10] });
+
+      await user.press(screen.getByRole('button', { name: 'Volume +' }));
+
+      expect(store.list('volume')).toHaveLength(1);
+    });
+
+    it('saves a scale of such a form as soon as it is picked', async () => {
+      const layer: UserLayer = {
+        ...volumeLayer,
+        screens: {
+          ...volumeLayer.screens,
+          today: { title: 'Today', body: [{ ...volumeForm, fields: [{ type: 'scale', field: 'level', label: 'Level', min: 0, max: 3 }] }] },
+        },
+      };
+      const { store, user } = await open(layer);
+
+      await user.press(screen.getByRole('button', { name: 'Level 2' }));
+
+      expect(store.list('volume').map((r) => r.values)).toEqual([{ level: 2 }]);
+      expect(screen.getByRole('button', { name: 'Level 2' })).toBeSelected();
+    });
+
+    it('saves nothing when the slider is let go without a move', async () => {
+      const { store, ran, user } = await open(volumeLayer, { slider: FakeSlider, levels: [7] });
+
+      await user.press(screen.getByRole('button', { name: 'let go of Volume' }));
+
+      expect(store.list('volume')).toHaveLength(1);
+      expect(ran).toEqual([]);
+    });
+
+    it('saves nothing when a slider is moved back to where it was', async () => {
+      const { store, user } = await open(volumeLayer, { slider: FakeSlider, levels: [4] });
+
+      await user.press(screen.getByRole('button', { name: 'drag Volume to 3' }));
+      await user.press(screen.getByRole('button', { name: 'drag Volume to 4' }));
+      await user.press(screen.getByRole('button', { name: 'let go of Volume' }));
+
+      expect(store.list('volume')).toHaveLength(1);
+    });
+
+    it('takes the final value a slider gives only on release', async () => {
+      function Late({ onRelease }: SliderProps) {
+        return <Pressable accessibilityRole="button" accessibilityLabel="release at 6" onPress={() => onRelease(6.1)} />;
+      }
+      const { store, user } = await open(volumeLayer, { slider: Late, levels: [7] });
+
+      await user.press(screen.getByRole('button', { name: 'release at 6' }));
+
+      expect(store.list('volume').map((r) => r.values.level)).toEqual([7, 6]);
+    });
+
+    it('does not let plus lower a stored value above the range', async () => {
+      const { store, user } = await open(volumeLayer, { levels: [15] });
+
+      await user.press(screen.getByRole('button', { name: 'Volume +' }));
+
+      expect(store.list('volume')).toHaveLength(1);
+    });
+
+    it('saves no empty record when nothing was ever chosen', async () => {
+      const { store, user } = await open(volumeLayer, { slider: FakeSlider });
+
+      await user.press(screen.getByRole('button', { name: 'let go of Volume' }));
+
+      expect(store.list('volume')).toHaveLength(0);
+    });
+
+    it('snaps a value from the app slider to the step and keeps it in the range', async () => {
+      function Noisy({ onChange, onRelease }: SliderProps) {
+        return (
+          <>
+            <Pressable accessibilityRole="button" accessibilityLabel="noisy" onPress={() => onChange(3.2600000001)} />
+            <Pressable accessibilityRole="button" accessibilityLabel="past the end" onPress={() => onChange(11)} />
+            <Pressable accessibilityRole="button" accessibilityLabel="release" onPress={() => onRelease()} />
+          </>
+        );
+      }
+      const { store, user } = await open(volumeLayer, { slider: Noisy });
+
+      await user.press(screen.getByRole('button', { name: 'noisy' }));
+      await user.press(screen.getByRole('button', { name: 'release' }));
+      await user.press(screen.getByRole('button', { name: 'past the end' }));
+      await user.press(screen.getByRole('button', { name: 'release' }));
+
+      expect(store.list('volume').map((r) => r.values.level)).toEqual([3.5, 10]);
+    });
+
+    it('builds on the newest record at the moment of saving, not on what the form saw when it opened', async () => {
+      const twoLayer: UserLayer = {
+        ...volumeLayer,
+        collections: { ...volumeLayer.collections, volume: { fields: { level: { type: 'number' }, bass: { type: 'number' } } } },
+        screens: {
+          ...volumeLayer.screens,
+          today: {
+            title: 'Today',
+            body: [{ ...volumeForm, fields: [...volumeForm.fields, { type: 'slider', field: 'bass', label: 'Bass', min: 0, max: 10 }] }],
+          },
+        },
+      };
+      const { store, user } = await open(twoLayer, { slider: FakeSlider });
+      await act(async () => void store.add('volume', { level: 7, bass: 2 }));
+
+      expect(screen.getByText('Volume: 7')).toBeOnTheScreen();
+      await user.press(screen.getByRole('button', { name: 'drag Bass to 4' }));
+      await user.press(screen.getByRole('button', { name: 'let go of Bass' }));
+
+      expect(store.list('volume').map((r) => r.values)).toEqual([{ level: 7, bass: 2 }, { level: 7, bass: 4 }]);
+    });
+
+    it('shows the value with the unit of its field', async () => {
+      const withUnit: UserLayer = {
+        ...volumeLayer,
+        collections: { ...volumeLayer.collections, volume: { fields: { level: { type: 'number', unit: 'dB' } } } },
+      };
+      await open(withUnit, { levels: [7] });
+
+      expect(screen.getByText('Volume: 7 dB')).toBeOnTheScreen();
+    });
+
+    it('in a form with a button that needs every answer, waits for the slider too', async () => {
+      const layer: UserLayer = {
+        ...sampleLayer,
+        screens: {
+          ...sampleLayer.screens,
+          today: {
+            title: 'Today',
+            body: [
+              {
+                type: 'form',
+                collection: 'diary',
+                submitLabel: 'Save',
+                requireAll: true,
+                fields: [{ type: 'slider', field: 'mood', label: 'Mood', min: 0, max: 4 }],
+              },
+            ],
+          },
+        },
+      };
+      const { user } = await open(layer, { slider: FakeSlider });
+
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      await user.press(screen.getByRole('button', { name: 'drag Mood to 3' }));
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    });
+
+    it('in a form with a button, puts the slider value into the record that button saves', async () => {
+      const layer: UserLayer = {
+        ...sampleLayer,
+        screens: {
+          ...sampleLayer.screens,
+          today: {
+            title: 'Today',
+            body: [
+              {
+                type: 'form',
+                collection: 'diary',
+                submitLabel: 'Save',
+                fields: [{ type: 'slider', field: 'mood', label: 'Mood', min: 0, max: 4 }],
+              },
+            ],
+          },
+        },
+      };
+      const { store, user } = await open(layer, { slider: FakeSlider });
+
+      await user.press(screen.getByRole('button', { name: 'drag Mood to 3' }));
+      await user.press(screen.getByRole('button', { name: 'let go of Mood' }));
+      expect(store.list('diary')).toHaveLength(0);
+      await user.press(screen.getByRole('button', { name: 'Save' }));
+
+      expect(store.list('diary').map((r) => r.values)).toEqual([{ mood: 3 }]);
     });
   });
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { ActionContext, AppActions } from '../capabilities/actions';
@@ -15,6 +15,22 @@ type Node = Screen['body'][number];
 type NodeOf<T extends Node['type']> = Extract<Node, { type: T }>;
 
 /**
+ * What a layer `slider` input gives the app's slider: `onChange` while the thumb moves, `onRelease`
+ * once it is let go (a form that saves on change saves then), with the final value when the slider
+ * reports it only there. Values are snapped to the step and kept in the range.
+ */
+export type SliderProps = {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (value: number) => void;
+  onRelease: (value?: number) => void;
+};
+export type SliderComponent = ComponentType<SliderProps>;
+
+/**
  * Draws a validated user layer: a tab bar over the layer's tabs, a stack of screens reached with
  * `button` nodes, and each node of the component kit bound to the data store.
  */
@@ -27,6 +43,7 @@ export function LayerView({
   editLabels = defaultEditLabels,
   openScreen,
   voice,
+  slider,
 }: {
   layer: UserLayer;
   store: DataStore;
@@ -42,6 +59,8 @@ export function LayerView({
   openScreen?: { id: string; seq: number };
   /** Dictation for text inputs that name an `audioField`; without it they are typed only. */
   voice?: Dictation;
+  /** Draws `slider` inputs; without it they are minus and plus buttons. */
+  slider?: SliderComponent;
 }) {
   const store = useMemo(
     () => withComputed(baseStore, layer, { onError: (c, m) => console.warn(`computed collection "${c}": ${m}`) }),
@@ -120,6 +139,7 @@ export function LayerView({
               recorded={recorded}
               editLabels={editLabels}
               voice={voice}
+              slider={slider}
             />
           );
           return node.showIf ? (
@@ -160,6 +180,7 @@ function NodeView({
   recorded,
   editLabels,
   voice,
+  slider,
 }: {
   node: Node;
   store: DataStore;
@@ -170,16 +191,18 @@ function NodeView({
   recorded: RecordingFields;
   editLabels: EditLabels;
   voice: Dictation | undefined;
+  slider: SliderComponent | undefined;
 }) {
   const fields = 'collection' in node ? (collections[node.collection]?.fields ?? {}) : {};
   switch (node.type) {
     case 'text':
       return <Text style={styles.text}>{node.value}</Text>;
     case 'form':
+      if (node.saveOnChange) return <SavingFormView node={node} store={store} fields={fields} run={run} slider={slider} />;
       return voice && node.fields.some((i) => i.type === 'textInput' && (i.audioField !== undefined || i.fillsForm)) ? (
-        <VoiceFormView node={node} store={store} fields={fields} run={run} voice={voice} />
+        <VoiceFormView node={node} store={store} fields={fields} run={run} slider={slider} voice={voice} />
       ) : (
-        <FormView node={node} store={store} fields={fields} run={run} />
+        <FormView node={node} store={store} fields={fields} run={run} slider={slider} />
       );
     case 'list':
       return (
@@ -305,7 +328,7 @@ function useCollection(store: DataStore, collection: string): readonly DataRecor
   return useSyncExternalStore(store.subscribe, () => store.list(collection));
 }
 
-type FormProps = { node: NodeOf<'form'>; store: DataStore; fields: Fields; run: Run };
+type FormProps = { node: NodeOf<'form'>; store: DataStore; fields: Fields; run: Run; slider: SliderComponent | undefined };
 
 /** A form with dictation: one recorder for all its text inputs (`useRecorder` is a hook). */
 function VoiceFormView({ voice, ...props }: FormProps & { voice: Dictation }) {
@@ -313,13 +336,13 @@ function VoiceFormView({ voice, ...props }: FormProps & { voice: Dictation }) {
   return <FormView {...props} voice={voice} recorder={recorder} />;
 }
 
-function FormView({ node, store, fields, run, voice, recorder }: FormProps & { voice?: Dictation; recorder?: VoiceRecorder }) {
+function FormView({ node, store, fields, run, slider, voice, recorder }: FormProps & { voice?: Dictation; recorder?: VoiceRecorder }) {
   const [values, setValues] = useState<Record<string, FieldValue>>({});
   const dictation = useDictation(recorder, voice?.input, setValues, voice?.labels.keyElsewhere);
   const running = !!run.state?.running;
   const set = (field: string, value: FieldValue) => setValues((v) => ({ ...v, [field]: value }));
   const empty = Object.values(values).every((v) => v === '');
-  const unanswered = !!node.requireAll && node.fields.some((i) => i.type === 'scale' && values[i.field] === undefined);
+  const unanswered = !!node.requireAll && node.fields.some((i) => i.type !== 'textInput' && values[i.field] === undefined);
   const blocked = empty || unanswered || running || dictation.busy;
   const questions = questionsOf(node, fields);
 
@@ -341,6 +364,16 @@ function FormView({ node, store, fields, run, voice, recorder }: FormProps & { v
             def={fields[input.field]}
             value={values[input.field]}
             onPick={(v) => set(input.field, v)}
+          />
+        ) : input.type === 'slider' ? (
+          <SliderField
+            key={input.field}
+            input={input}
+            def={fields[input.field]}
+            value={values[input.field]}
+            slider={slider}
+            onChange={(v) => set(input.field, v)}
+            onRelease={() => {}}
           />
         ) : (
           <View key={input.field} style={styles.field}>
@@ -388,6 +421,8 @@ function FormView({ node, store, fields, run, voice, recorder }: FormProps & { v
 function questionsOf(node: NodeOf<'form'>, fields: Fields): FillQuestion[] {
   return node.fields.flatMap((i): FillQuestion[] => {
     if (i.type === 'textInput') return i.fillsForm ? [] : [{ type: 'text', field: i.field, label: i.label }];
+    // A slider is set by hand: the sorted answer has no exact number for it.
+    if (i.type === 'slider') return [];
     const { type, field, label, min, max, minLabel, maxLabel } = i;
     const def = fields[field];
     const named = def?.type === 'number' ? def.valueLabels : undefined;
@@ -436,6 +471,137 @@ function ScaleButtons({
           );
         })}
       </View>
+      {(input.minLabel || input.maxLabel) && (
+        <View style={styles.scaleEnds}>
+          <Text style={styles.hint}>{input.minLabel}</Text>
+          <Text style={styles.hint}>{input.maxLabel}</Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** The form's number fields as a record has them. */
+function numbersOf(node: NodeOf<'form'>, record: DataRecord | undefined): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const { field } of node.fields) {
+    const v = record?.values[field];
+    if (typeof v === 'number') out[field] = v;
+  }
+  return out;
+}
+
+/**
+ * A form without a button: it shows the newest record of its collection, and each picked scale or
+ * let-go slider adds a record (that record's values with the change) and runs the form's action.
+ * Nothing is saved when nothing changed. Runs may overlap, so the action should read the newest record.
+ */
+function SavingFormView({ node, store, fields, run, slider }: FormProps) {
+  const records = useCollection(store, node.collection);
+  const [moving, setMoving] = useState<Record<string, number>>({});
+  // A slider may report its last move and its release before a re-render: the release reads this.
+  const pending = useRef<Record<string, number>>({});
+  const move = (field: string, value: number) => {
+    pending.current = { ...pending.current, [field]: value };
+    setMoving(pending.current);
+  };
+  const commit = () => {
+    const changes = pending.current;
+    pending.current = {};
+    setMoving({});
+    // Read again rather than from this render: a record may have been added since.
+    const base = numbersOf(node, store.list(node.collection).at(-1));
+    if (Object.entries(changes).every(([f, v]) => base[f] === v)) return;
+    store.add(node.collection, { ...base, ...changes });
+    if (node.action !== undefined) run.start(node.action);
+  };
+  const shown = { ...numbersOf(node, records.at(-1)), ...moving };
+
+  return (
+    <View style={styles.card}>
+      {node.fields.map((input) =>
+        input.type === 'scale' ? (
+          <ScaleButtons
+            key={input.field}
+            input={input}
+            def={fields[input.field]}
+            value={shown[input.field]}
+            onPick={(v) => {
+              move(input.field, v);
+              commit();
+            }}
+          />
+        ) : input.type === 'slider' ? (
+          <SliderField
+            key={input.field}
+            input={input}
+            def={fields[input.field]}
+            value={shown[input.field]}
+            slider={slider}
+            onChange={(v) => move(input.field, v)}
+            onRelease={commit}
+          />
+        ) : null
+      )}
+      <RunStatus run={run} />
+    </View>
+  );
+}
+
+type SliderInput = Extract<NodeOf<'form'>['fields'][number], { type: 'slider' }>;
+
+/** A slider input: its value after the label, drawn by the app's slider or as minus and plus buttons. */
+function SliderField({
+  input,
+  def,
+  value,
+  slider: AppSlider,
+  onChange,
+  onRelease,
+}: {
+  input: SliderInput;
+  def: Fields[string] | undefined;
+  value: FieldValue | undefined;
+  slider: SliderComponent | undefined;
+  onChange: (v: number) => void;
+  onRelease: () => void;
+}) {
+  const step = input.step ?? 1;
+  const current = typeof value === 'number' ? value : undefined;
+  // On the step grid and within the range, whatever the app's slider reports.
+  const snap = (v: number) =>
+    Number(Math.min(input.max, Math.max(input.min, input.min + Math.round((v - input.min) / step) * step)).toFixed(10));
+  const at = snap(current ?? input.min);
+  const change = (v: number) => onChange(snap(v));
+  const release = (v?: number) => {
+    if (v !== undefined) change(v);
+    onRelease();
+  };
+  const nudge = (dir: 1 | -1) => {
+    const next = snap(at + dir * step);
+    if (current !== undefined && (dir > 0 ? next <= current : next >= current)) return;
+    onChange(next);
+    onRelease();
+  };
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{`${input.label}: ${current === undefined ? '—' : valueText(current, def, true)}`}</Text>
+      {AppSlider ? (
+        <AppSlider label={input.label} value={at} min={input.min} max={input.max} step={step} onChange={change} onRelease={release} />
+      ) : (
+        <View style={styles.scale}>
+          {([-1, 1] as const).map((dir) => (
+            <Pressable
+              key={dir}
+              accessibilityRole="button"
+              accessibilityLabel={`${input.label} ${dir < 0 ? '−' : '+'}`}
+              onPress={() => nudge(dir)}
+              style={styles.step}>
+              <Text style={styles.stepText}>{dir < 0 ? '−' : '+'}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
       {(input.minLabel || input.maxLabel) && (
         <View style={styles.scaleEnds}>
           <Text style={styles.hint}>{input.minLabel}</Text>

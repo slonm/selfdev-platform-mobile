@@ -9,7 +9,7 @@ import type { ActionContext, AppActions } from '../capabilities/actions';
 import { syncReminders, type Notifier } from '../capabilities/reminders';
 import type { SqlDatabase } from '../data/sql';
 import { openKeyValue, openSqlStore, type KeyValue, type SqlStore } from '../data/sql-store';
-import { LayerView } from '../renderer/LayerView';
+import { LayerView, type SliderComponent } from '../renderer/LayerView';
 import { adoptDefaultLayer } from '../user-layer/adopt-default';
 import type { Reminder, UserLayer } from '../user-layer/document';
 import { accept, discard, launchStarted, launchSucceeded, rendered, undo, type History } from '../user-layer/history';
@@ -58,6 +58,8 @@ export type PlatformServices = {
    * only. Must be stable. OpenAI transcribes, with the agent's key when the agent uses OpenAI.
    */
   voice?: VoiceRecording;
+  /** Draws layer `slider` inputs (see `SliderProps`); omitted, they are minus and plus buttons. */
+  slider?: SliderComponent;
 };
 
 const ON_OPEN_INTERVAL_MS = 10 * 60_000;
@@ -387,6 +389,7 @@ export function SelfDevApp({
             runningLabel={strings.running}
             context={actionContext(booted)}
             openScreen={openScreen}
+            slider={services.slider}
             editLabels={{
               save: strings.editSave,
               delete: strings.editDelete,

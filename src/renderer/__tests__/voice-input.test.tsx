@@ -469,6 +469,21 @@ describe('answering a whole form in one text', () => {
     expect(store.list('diary').map((r) => r.values)).toEqual([{ story: 'Good mood, but argued at work.', mood: 3, note: 'argued at work' }]);
   });
 
+  it('keeps the sorted answers when one of them is then changed by hand', async () => {
+    const { voice } = storyVoice([{ mood: 3, note: 'argued at work' }]);
+    const { store, user } = await start(voice);
+
+    await user.type(screen.getByLabelText('Story'), 'Good mood, but argued at work.');
+    await user.press(sort());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Mood 3' })).toBeSelected());
+    await user.press(screen.getByRole('button', { name: 'Walked yes' }));
+    await user.press(screen.getByRole('button', { name: 'Save' }));
+
+    expect(store.list('diary').map((r) => r.values)).toEqual([
+      { story: 'Good mood, but argued at work.', mood: 3, walked: 1, note: 'argued at work' },
+    ]);
+  });
+
   it('adds a sorted text answer after text already typed there', async () => {
     const { voice } = storyVoice([{ note: 'argued at work' }]);
     const { user } = await start(voice);

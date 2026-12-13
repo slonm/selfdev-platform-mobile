@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, userEvent, waitFor } from '@testing-library/react-native';
-import { Linking } from 'react-native';
+import { Linking, Text } from 'react-native';
 
 import { nodeSqlite } from '../../__fixtures__/node-sqlite';
 import { sampleLayer } from '../../__fixtures__/sample-layer';
@@ -346,6 +346,24 @@ describe('SelfDevApp', () => {
     await render(<SelfDevApp defaultLayer={dictated} services={s} strings={{ dictate: 'Надиктовать' }} />);
 
     expect(await screen.findByRole('button', { name: 'Надиктовать: Note' })).toBeOnTheScreen();
+  });
+
+  it("draws slider inputs with the app's slider when the platform services include one", async () => {
+    const slid: UserLayer = {
+      ...layer,
+      screens: {
+        ...layer.screens,
+        today: {
+          title: 'Today',
+          body: [{ type: 'form', collection: 'diary', saveOnChange: true, fields: [{ type: 'slider', field: 'mood', label: 'Mood', min: 0, max: 4 }] }],
+        },
+      },
+    };
+    const s = services(nodeSqlite()).services;
+    s.slider = ({ label }) => <Text>{`app slider ${label}`}</Text>;
+    await render(<SelfDevApp defaultLayer={slid} services={s} />);
+
+    expect(await screen.findByText('app slider Mood')).toBeOnTheScreen();
   });
 
   it('restores the layer saved by an earlier run', async () => {

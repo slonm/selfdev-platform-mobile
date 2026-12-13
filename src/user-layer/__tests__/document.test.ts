@@ -445,6 +445,80 @@ describe('validateLayer', () => {
     });
   });
 
+  describe('sliders and forms that save on change', () => {
+    /** The sample layer with a volume form: one slider, saved on every change, running an action. */
+    function volumeLayer(form: Record<string, unknown> = {}, slider: Record<string, unknown> = {}): any {
+      const layer = sampleLayer();
+      layer.collections.volume = { fields: { level: { type: 'number' }, note: { type: 'text' } } };
+      layer.screens.today.body.push({
+        type: 'form',
+        collection: 'volume',
+        saveOnChange: true,
+        action: 'applyVolume',
+        fields: [{ type: 'slider', field: 'level', label: 'Volume', min: 0, max: 10, step: 0.5, ...slider }],
+        ...form,
+      });
+      return layer;
+    }
+    const volumePaths = (layer: unknown) => {
+      const r = validateLayer(layer, { actions: ['applyVolume'] });
+      return r.ok ? [] : r.errors.map((e) => e.path);
+    };
+
+    it('accepts a slider over a number field in a form that saves on change, with no submit label', () => {
+      expect(volumePaths(volumeLayer())).toEqual([]);
+    });
+
+    it('accepts a slider with end words in an ordinary form', () => {
+      const layer = sampleLayer();
+      layer.screens.today.body[1].fields.push({
+        type: 'slider', field: 'mood', label: 'Mood', min: -1, max: 1, minLabel: 'low', maxLabel: 'high',
+      });
+      layer.screens.today.body[1].fields.splice(0, 1);
+
+      expect(errorPaths(layer)).toEqual([]);
+    });
+
+    it('rejects a slider over a text field', () => {
+      expect(volumePaths(volumeLayer({}, { field: 'note' }))).toEqual([['screens', 'today', 'body', 3, 'fields', 0, 'field']]);
+    });
+
+    it('rejects a slider whose minimum is not below its maximum', () => {
+      expect(volumePaths(volumeLayer({}, { min: 10 }))).toEqual([['screens', 'today', 'body', 3, 'fields', 0, 'max']]);
+    });
+
+    it('rejects a step that is not positive or is wider than the range', () => {
+      expect(volumePaths(volumeLayer({}, { step: 0 }))).toEqual([['screens', 'today', 'body', 3, 'fields', 0, 'step']]);
+      expect(volumePaths(volumeLayer({}, { step: 20 }))).toEqual([['screens', 'today', 'body', 3, 'fields', 0, 'step']]);
+    });
+
+    it('rejects a step that does not divide the range: the last stop would be off the grid', () => {
+      expect(volumePaths(volumeLayer({}, { step: 3 }))).toEqual([['screens', 'today', 'body', 3, 'fields', 0, 'step']]);
+      expect(volumePaths(volumeLayer({}, { min: 0, max: 1, step: 0.1 }))).toEqual([]);
+    });
+
+    it('rejects a button label or requireAll on a form that saves on change: it has no button', () => {
+      expect(volumePaths(volumeLayer({ submitLabel: 'Apply', requireAll: true }))).toEqual([
+        ['screens', 'today', 'body', 3, 'submitLabel'],
+        ['screens', 'today', 'body', 3, 'requireAll'],
+      ]);
+    });
+
+    it('rejects a form that saves on submit but has no submit label', () => {
+      const layer = sampleLayer();
+      delete layer.screens.today.body[1].submitLabel;
+
+      expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'submitLabel']]);
+    });
+
+    it('rejects a text input in a form that saves on change: every keystroke would be a record', () => {
+      const layer = volumeLayer();
+      layer.screens.today.body[3].fields.push({ type: 'textInput', field: 'note', label: 'Note' });
+
+      expect(volumePaths(layer)).toEqual([['screens', 'today', 'body', 3, 'fields', 1]]);
+    });
+  });
+
   describe('actions run when the app opens', () => {
     it('accepts actions the app provides', () => {
       const layer = { ...sampleLayer(), onOpen: ['logWeather'] };

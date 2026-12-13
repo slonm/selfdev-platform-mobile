@@ -16,6 +16,10 @@ How to work:
   what changed and what to look at.
 - A form can run an app action after saving ("action") and can require every scale to be answered
   first ("requireAll"); use that when filling something in is the step before doing something.
+- A number that is set rather than answered (a volume, a threshold) is a "slider" input (min, max,
+  optional step that divides the range). A form with "saveOnChange": true has no button (no
+  submitLabel, no requireAll): it shows the newest record and saves a new one (and runs its action)
+  each time a scale is picked or a slider let go with a changed value; scales and sliders only.
 - Give fields a human label and, where it helps, a unit; for coded numbers (0/1, small scales)
   add valueLabels so buttons and lists show words instead of digits. A scale whose steps are
   not self-evident gets stepLabels: one short word per step, shown under each button; stepColors

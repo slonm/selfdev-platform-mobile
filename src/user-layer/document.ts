@@ -88,7 +88,32 @@ const textInputSchema = z.strictObject({
   fillsForm: z.boolean().optional(),
 });
 
-const inputSchema = z.discriminatedUnion('type', [scaleSchema, textInputSchema]);
+/** A track with a thumb, for a number that changes in small steps (a volume, a threshold). */
+const sliderSchema = z
+  .strictObject({
+    type: z.literal('slider'),
+    field: z.string(),
+    label: z.string(),
+    min: z.number(),
+    max: z.number(),
+    /** The value moves in steps of this size from `min`; 1 when absent. */
+    step: z.number().positive().optional(),
+    minLabel: z.string().optional(),
+    maxLabel: z.string().optional(),
+  })
+  .refine((s) => s.min < s.max, { path: ['max'], message: 'max must be greater than min' })
+  .refine((s) => s.step === undefined || s.step <= 0 || s.min >= s.max || isWholeStepCount(s.min, s.max, s.step), {
+    path: ['step'],
+    message: 'step must divide the range from min to max into whole steps',
+  });
+
+/** True when `step` fits a whole number of times (at least once) between `min` and `max`. */
+function isWholeStepCount(min: number, max: number, step: number): boolean {
+  const n = (max - min) / step;
+  return n >= 1 - 1e-9 && Math.abs(n - Math.round(n)) < 1e-9;
+}
+
+const inputSchema = z.discriminatedUnion('type', [scaleSchema, sliderSchema, textInputSchema]);
 
 /**
  * Shows a node only while the newest record of `newer` is newer than every record of `than` (or `than`
@@ -110,7 +135,13 @@ const nodeSchema = z.discriminatedUnion('type', [
     type: z.literal('form'),
     /** Each submit adds one record to this collection. */
     collection: z.string(),
-    submitLabel: z.string(),
+    /** The button's words; needed unless the form saves on change. */
+    submitLabel: z.string().optional(),
+    /**
+     * No button: a record is added, and `action` run, each time a scale is picked or a slider let
+     * go, starting from the newest record's values. Scales and sliders only.
+     */
+    saveOnChange: z.boolean().optional(),
     fields: z.array(inputSchema).min(1),
     /** An app action run right after the record is saved, so one button answers and acts. */
     action: z.string().optional(),
@@ -268,8 +299,18 @@ function checkReferences(layer: UserLayer, actions: readonly string[]): Validati
         return;
       }
       if (node.type === 'form') {
+        if (!node.saveOnChange && node.submitLabel === undefined) {
+          fail([...at, 'submitLabel'], 'a form saved with a button needs submitLabel (or saveOnChange)');
+        }
+        if (node.saveOnChange) {
+          if (node.submitLabel !== undefined) fail([...at, 'submitLabel'], 'a form that saves on change has no button to label');
+          if (node.requireAll !== undefined) fail([...at, 'requireAll'], 'a form that saves on change has no button to hold back');
+        }
         node.fields.forEach((input, f) => {
-          const want = input.type === 'scale' ? 'number' : 'text';
+          if (node.saveOnChange && input.type === 'textInput') {
+            fail([...at, 'fields', f], 'a form that saves on change takes only scales and sliders');
+          }
+          const want = input.type === 'textInput' ? 'text' : 'number';
           const got = fieldType(node.collection, input.field);
           if (got !== want) {
             fail(
