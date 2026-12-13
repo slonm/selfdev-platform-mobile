@@ -1,4 +1,4 @@
-import { createGroqTranscriber, createOpenAiTranscriber, InvalidVoiceKeyError, MissingVoiceKeyError } from '../openai-transcribe';
+import { createGroqTranscriber, createOpenAiTranscriber, noSpeech, InvalidVoiceKeyError, MissingVoiceKeyError } from '../openai-transcribe';
 
 type Sent = { url: string; method: string; headers: Record<string, string>; parts: [string, unknown][] };
 
@@ -145,6 +145,8 @@ describe('createGroqTranscriber', () => {
       ['file', { uri: 'file:///data/audio/1.m4a', name: '1.m4a', type: 'audio/m4a' }],
       ['model', 'whisper-large-v3'],
       ['language', 'ru'],
+      // Asked for so the segments say whether there was speech at all; Whisper writes words over silence.
+      ['response_format', 'verbose_json'],
     ]);
   });
 
@@ -194,5 +196,58 @@ describe('the style hint through Groq', () => {
     await transcribe('file:///a.m4a');
 
     expect(sent[0]!.parts).toContainEqual(['prompt', 'Сегодня гулял. Было хорошо.']);
+  });
+});
+
+describe('silence, which Whisper writes words over', () => {
+  it('is nothing said when every segment says there was no speech', () => {
+    expect(noSpeech({ segments: [{ no_speech_prob: 0.98 }, { no_speech_prob: 0.91 }] })).toBe(true);
+  });
+
+  it('is not silence when one segment heard something', () => {
+    expect(noSpeech({ segments: [{ no_speech_prob: 0.98 }, { no_speech_prob: 0.02 }] })).toBe(false);
+  });
+
+  it('is not silence when the service said nothing about it', () => {
+    expect(noSpeech({})).toBe(false);
+  });
+
+  it('comes back empty rather than as the line Whisper invented', async () => {
+    const sent: Sent[] = [];
+    const transcribe = createGroqTranscriber({
+      getKey: async () => 'gsk-test',
+      form: () => {
+        const parts: [string, unknown][] = [];
+        return { parts, append: (name: string, value: unknown) => void parts.push([name, value]) };
+      },
+      fetch: async (url, init) => {
+        sent.push({ url, method: init.method, headers: init.headers, parts: (init.body as unknown as { parts: [string, unknown][] }).parts });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ text: 'Продолжение следует...', segments: [{ no_speech_prob: 0.97 }] }),
+        };
+      },
+    });
+
+    expect(await transcribe('file:///a.m4a')).toBe('');
+    expect(sent[0]!.parts).toContainEqual(['response_format', 'verbose_json']);
+  });
+
+  it('keeps the words when the segments heard speech', async () => {
+    const transcribe = createGroqTranscriber({
+      getKey: async () => 'gsk-test',
+      form: () => {
+        const parts: [string, unknown][] = [];
+        return { parts, append: (name: string, value: unknown) => void parts.push([name, value]) };
+      },
+      fetch: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ text: 'Гулял в парке.', segments: [{ no_speech_prob: 0.01 }] }),
+      }),
+    });
+
+    expect(await transcribe('file:///a.m4a')).toBe('Гулял в парке.');
   });
 });

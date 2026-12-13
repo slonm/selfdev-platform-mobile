@@ -1,8 +1,28 @@
-/** Where a service transcribes, with which model, and how it is told the spoken languages. */
+/**
+ * Where a service transcribes, with which model, how it is told the spoken languages, and whether
+ * it can say how sure it is there was speech at all. Whisper always answers something: on silence
+ * it returns a stock subtitle line ("Продолжение следует…"), and a style hint gives it more to
+ * continue. `verbose` asks for the per-segment `no_speech_prob` that tells the two apart.
+ */
 const SERVICES = {
-  openai: { name: 'OpenAI', endpoint: 'https://api.openai.com/v1/audio/transcriptions', model: 'gpt-transcribe', languages: 'all' },
-  groq: { name: 'Groq', endpoint: 'https://api.groq.com/openai/v1/audio/transcriptions', model: 'whisper-large-v3', languages: 'first' },
+  openai: { name: 'OpenAI', endpoint: 'https://api.openai.com/v1/audio/transcriptions', model: 'gpt-transcribe', languages: 'all', verbose: false },
+  groq: { name: 'Groq', endpoint: 'https://api.groq.com/openai/v1/audio/transcriptions', model: 'whisper-large-v3', languages: 'first', verbose: true },
 } as const;
+
+/** Above this a segment is taken to be silence, however confidently Whisper wrote words over it. */
+const NO_SPEECH = 0.6;
+
+type Segment = { no_speech_prob?: unknown };
+
+/**
+ * Whether the reply describes silence: every segment says so. Returned as nothing said, rather than
+ * as the words Whisper invented, so nothing downstream classifies a hallucination.
+ */
+export function noSpeech(reply: { segments?: unknown }): boolean {
+  const segments = Array.isArray(reply.segments) ? (reply.segments as Segment[]) : [];
+  if (segments.length === 0) return false;
+  return segments.every((s) => typeof s.no_speech_prob === 'number' && s.no_speech_prob > NO_SPEECH);
+}
 
 /** No key for the voice service is saved yet: the person has to enter one before it is called. */
 export class MissingVoiceKeyError extends Error {
@@ -70,11 +90,12 @@ function transcriber(service: (typeof SERVICES)[keyof typeof SERVICES], deps: Tr
     if (service.languages === 'all') for (const language of languages) body.append('languages[]', language);
     else if (languages[0] !== undefined) body.append('language', languages[0]);
     if (deps.hint) body.append('prompt', deps.hint);
+    if (service.verbose) body.append('response_format', 'verbose_json');
 
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), timeoutMs);
     let res: Awaited<ReturnType<typeof deps.fetch>>;
-    let reply: { text?: unknown; error?: { message?: unknown } };
+    let reply: { text?: unknown; segments?: unknown; error?: { message?: unknown } };
     try {
       res = await deps.fetch(service.endpoint, { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body, signal: abort.signal });
       reply = (await res.json().catch(() => ({}))) as typeof reply;
@@ -86,6 +107,7 @@ function transcriber(service: (typeof SERVICES)[keyof typeof SERVICES], deps: Tr
     }
     if (res.status === 401) throw new InvalidVoiceKeyError(`${service.name} 401: ${String(reply.error?.message ?? 'invalid key')}`);
     if (!res.ok) throw new Error(`${service.name} ${res.status}: ${String(reply.error?.message ?? 'request failed')}`);
+    if (noSpeech(reply)) return '';
     return typeof reply.text === 'string' ? reply.text.trim() : '';
   };
 }

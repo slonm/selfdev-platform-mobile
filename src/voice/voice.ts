@@ -55,10 +55,18 @@ export type VoiceLabels = {
   sorting: string;
   /** Word on the button that fills a form from another collection (`prefillFrom`). */
   prefill?: string;
-  /** Words of the capture screen: recording, what it is doing, and saving the note. */
+  /** Words of the capture screen: recording, typing, what it is doing, and what to do with a note. */
   record?: string;
   classifying?: string;
   save?: string;
+  /** Label of the text field for a note that is typed rather than said. */
+  write?: string;
+  /** Button that classifies what is written, when nothing was dictated. */
+  classify?: string;
+  /** Button that throws the note away, e.g. one Whisper wrote over silence. */
+  remove?: string;
+  /** Said when the recording held no speech, which Whisper answers with a stock line anyway. */
+  silence?: string;
   /** Said under the field when the key is missing or refused, instead of asking for it there. */
   keyElsewhere?: string;
 };

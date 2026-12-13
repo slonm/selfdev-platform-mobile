@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { DataStore, FieldValue } from '../data/store';
 import type { UserLayer } from '../user-layer/document';
@@ -109,8 +109,15 @@ function CaptureView({
   const [verdicts, setVerdicts] = useState<LabelVerdict[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [error, setError] = useState('');
+  // The id lives in a ref for the async steps, which must not read a stale closure, and in state
+  // for the render, which may not read a ref.
   const row = useRef<string | null>(null);
+  const [hasRow, setHasRow] = useState(false);
   const busy = useRef(false);
+  const keepRow = (id: string | null) => {
+    row.current = id;
+    setHasRow(id !== null);
+  };
 
   const words = voice.labels;
   const update = (values: Record<string, FieldValue>) => {
@@ -134,6 +141,49 @@ function CaptureView({
     }
   };
 
+  /** Reads the words and shows the proposal. A refused classifier leaves the note savable. */
+  const classifyNow = async (said: string) => {
+    setPhase('classifying');
+    try {
+      const got = await voice.input.classify(said, labelsOf(node));
+      setVerdicts(got);
+      setPicked(new Set(got.filter((v) => v.picked && v.confidence >= SURE_ENOUGH).map((v) => v.tag)));
+      if (node.stateField) update({ [node.stateField]: 'classified' });
+    } catch (e) {
+      // A refused classifier must not hold the note hostage: it is saved with no classes.
+      setError(message(e));
+      setVerdicts([]);
+      setPicked(new Set());
+    }
+    setPhase('proposal');
+  };
+
+  /** A note typed rather than said. The row is written here, as `stop` writes it for a recording. */
+  const classifyWritten = async () => {
+    if (busy.current || text.trim() === '') return;
+    busy.current = true;
+    setError('');
+    try {
+      const values: Record<string, FieldValue> = { [node.textField]: text.trim() };
+      if (node.stateField) values[node.stateField] = 'transcribed';
+      if (!row.current) keepRow(store.add(node.collection, values).id);
+      else update(values);
+      await classifyNow(text.trim());
+    } finally {
+      busy.current = false;
+    }
+  };
+
+  const remove = () => {
+    if (row.current) store.remove(node.collection, row.current);
+    keepRow(null);
+    setPhase('idle');
+    setText('');
+    setVerdicts([]);
+    setPicked(new Set());
+    setError('');
+  };
+
   const stop = async () => {
     if (busy.current) return;
     busy.current = true;
@@ -144,7 +194,7 @@ function CaptureView({
       const values: Record<string, FieldValue> = {};
       if (node.audioField) values[node.audioField] = uri;
       if (node.stateField) values[node.stateField] = 'raw';
-      row.current = store.add(node.collection, values).id;
+      keepRow(store.add(node.collection, values).id);
       setPhase('transcribing');
       let said: string;
       try {
@@ -154,21 +204,16 @@ function CaptureView({
         setPhase('idle');
         return;
       }
+      if (said === '') {
+        // Silence. The recording stays, so a wrong verdict loses nothing, but nothing is
+        // classified: Whisper writes a stock line over silence and it would be labelled as a note.
+        setError(words.silence ?? 'Nothing was heard');
+        setPhase('idle');
+        return;
+      }
       setText(said);
       update({ [node.textField]: said, ...(node.stateField ? { [node.stateField]: 'transcribed' } : {}) });
-      setPhase('classifying');
-      try {
-        const got = await voice.input.classify(said, labelsOf(node));
-        setVerdicts(got);
-        setPicked(new Set(got.filter((v) => v.picked && v.confidence >= SURE_ENOUGH).map((v) => v.tag)));
-        if (node.stateField) update({ [node.stateField]: 'classified' });
-      } catch (e) {
-        // A refused classifier must not hold the note hostage: it is saved with no classes.
-        setError(message(e));
-        setVerdicts([]);
-        setPicked(new Set());
-      }
-      setPhase('proposal');
+      await classifyNow(said);
     } catch (e) {
       setError(message(e));
       setPhase('idle');
@@ -188,7 +233,7 @@ function CaptureView({
   const save = () => {
     update({ ...confirmedValues(node, verdicts, picked), ...(node.stateField ? { [node.stateField]: 'confirmed' } : {}) });
     const next = opensAfter(node, picked);
-    row.current = null;
+    keepRow(null);
     setPhase('idle');
     setText('');
     setVerdicts([]);
@@ -202,9 +247,28 @@ function CaptureView({
   return (
     <View style={styles.capture}>
       {phase === 'idle' && (
-        <Pressable accessibilityRole="button" onPress={start} style={styles.button}>
-          <Text style={styles.buttonText}>{words.record ?? words.dictate}</Text>
-        </Pressable>
+        <View style={styles.capture}>
+          <TextInput
+            accessibilityLabel={words.write ?? words.dictate}
+            multiline
+            value={text}
+            onChangeText={setText}
+            style={styles.input}
+          />
+          <Pressable accessibilityRole="button" onPress={start} style={styles.button}>
+            <Text style={styles.buttonText}>{words.record ?? words.dictate}</Text>
+          </Pressable>
+          {text.trim() !== '' && (
+            <Pressable accessibilityRole="button" onPress={() => void classifyWritten()} style={styles.button}>
+              <Text style={styles.buttonText}>{words.classify ?? words.sort}</Text>
+            </Pressable>
+          )}
+          {hasRow && (
+            <Pressable accessibilityRole="button" onPress={remove} style={[styles.button, styles.recording]}>
+              <Text style={styles.buttonText}>{words.remove ?? 'Delete'}</Text>
+            </Pressable>
+          )}
+        </View>
       )}
       {phase === 'recording' && (
         <Pressable accessibilityRole="button" onPress={stop} style={[styles.button, styles.recording]}>
@@ -246,6 +310,9 @@ function CaptureView({
           <Pressable accessibilityRole="button" onPress={save} style={styles.button}>
             <Text style={styles.buttonText}>{words.save ?? node.submitLabel}</Text>
           </Pressable>
+          <Pressable accessibilityRole="button" onPress={remove} style={[styles.button, styles.recording]}>
+            <Text style={styles.buttonText}>{words.remove ?? 'Delete'}</Text>
+          </Pressable>
         </View>
       )}
     </View>
@@ -262,6 +329,8 @@ const styles = StyleSheet.create({
   error: { fontSize: 13, color: '#b3261e' },
   proposal: { gap: 10 },
   said: { fontSize: 16, color: '#111' },
+  input: { minHeight: 88, borderRadius: 8, borderWidth: 1, borderColor: '#ccd', paddingHorizontal: 12,
+    paddingTop: 10, fontSize: 16, textAlignVertical: 'top' },
   note: { fontSize: 13, color: '#555' },
   choice: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
   choiceText: { flex: 1 },

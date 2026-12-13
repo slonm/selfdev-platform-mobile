@@ -61,6 +61,10 @@ const labels = {
   record: 'Record',
   classifying: 'Reading it…',
   save: 'Save note',
+  write: 'Write it',
+  classify: 'Read it',
+  remove: 'Delete',
+  silence: 'Nothing was heard',
 };
 
 const verdict = (tag: string, picked: boolean, confidence = 0.9, payload = {}): LabelVerdict => ({
@@ -314,6 +318,62 @@ describe('capturing one note', () => {
 
     await waitFor(() => expect(store.list('notes')[0]!.values.state).toBe('confirmed'));
     expect(screen.getByRole('button', { name: 'Record' })).toBeOnTheScreen();
+  });
+
+  it('takes a note typed instead of said, and reads it the same way', async () => {
+    const { voice, asked } = fakeVoice();
+    const { store, user } = await setup(voice);
+
+    await user.type(screen.getByLabelText('Write it'), 'мысль, напечатанная руками');
+    await user.press(screen.getByRole('button', { name: 'Read it' }));
+
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]!.text).toBe('мысль, напечатанная руками');
+    expect(store.list('notes')[0]!.values).toMatchObject({ text: 'мысль, напечатанная руками' });
+  });
+
+  it('offers to read nothing while the field is empty', async () => {
+    const { voice } = fakeVoice();
+    await setup(voice);
+
+    expect(screen.queryByRole('button', { name: 'Read it' })).toBeNull();
+  });
+
+  it('does not classify what Whisper wrote over silence', async () => {
+    const { voice, asked } = fakeVoice({ transcript: '' });
+    const { store, user } = await setup(voice);
+
+    await user.press(record());
+    await user.press(stopIt());
+
+    await waitFor(() => expect(screen.getByText('Nothing was heard')).toBeOnTheScreen());
+    expect(asked).toHaveLength(0);
+    // The recording stays: a wrong verdict about silence must not lose a real note.
+    expect(store.list('notes')[0]!.values).toMatchObject({ textAudio: 'file:///audio/1.m4a', state: 'raw' });
+  });
+
+  it('throws away a note that was only silence, when asked', async () => {
+    const { voice } = fakeVoice({ transcript: '' });
+    const { store, user } = await setup(voice);
+
+    await user.press(record());
+    await user.press(stopIt());
+    await waitFor(() => expect(screen.getByText('Nothing was heard')).toBeOnTheScreen());
+    await user.press(screen.getByRole('button', { name: 'Delete' }));
+
+    expect(store.list('notes')).toHaveLength(0);
+  });
+
+  it('throws away a note from the proposal too', async () => {
+    const { voice } = fakeVoice();
+    const { store, user } = await setup(voice);
+
+    await user.press(record());
+    await user.press(stopIt());
+    await waitFor(() => expect(box('Forces')).toBeOnTheScreen());
+    await user.press(screen.getByRole('button', { name: 'Delete' }));
+
+    expect(store.list('notes')).toHaveLength(0);
   });
 
   it('offers nothing to record when the app gives no voice input', async () => {
