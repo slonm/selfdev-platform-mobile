@@ -20,6 +20,13 @@ export type VoiceRecording = {
   service?: 'openai' | 'groq';
   /** The upload part for a recording; see `createOpenAiTranscriber`'s `fileOf`. */
   fileOf?: (uri: string) => unknown;
+  /**
+   * A sentence or two in the spoken language, written the way a transcript should read. Whisper
+   * takes it as the style to continue, which is how punctuation is asked for: it places full stops
+   * by pauses, so a monologue said without them comes back as one unbroken line. Nothing of the
+   * hint reaches the transcript.
+   */
+  transcriptionHint?: string;
 };
 
 /**

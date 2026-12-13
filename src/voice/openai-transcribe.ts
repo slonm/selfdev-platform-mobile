@@ -35,6 +35,8 @@ type TranscriberDeps = {
    */
   fileOf?: (uri: string) => unknown;
   languages?: string[];
+  /** Style hint for the transcript; see `VoiceRecording.transcriptionHint`. */
+  hint?: string;
   timeoutMs?: number;
 };
 
@@ -67,6 +69,7 @@ function transcriber(service: (typeof SERVICES)[keyof typeof SERVICES], deps: Tr
     const languages = deps.languages ?? [];
     if (service.languages === 'all') for (const language of languages) body.append('languages[]', language);
     else if (languages[0] !== undefined) body.append('language', languages[0]);
+    if (deps.hint) body.append('prompt', deps.hint);
 
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), timeoutMs);

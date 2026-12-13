@@ -458,6 +458,7 @@ function withTranscription(recording: VoiceRecording, kv: KeyValue, secrets: Sec
         fetch: (url, init) => fetch(url, init as RequestInit),
         languages: recording.languages,
         fileOf: recording.fileOf,
+        hint: recording.transcriptionHint,
       }),
       fill: createGroqFormFiller({ getKey: getGroqKey, fetch: (url, init) => fetch(url, init) }),
       classify: createGroqClassifier({ getKey: getGroqKey, fetch: (url, init) => fetch(url, init) }),
@@ -472,6 +473,7 @@ function withTranscription(recording: VoiceRecording, kv: KeyValue, secrets: Sec
       fetch: (url, init) => fetch(url, init as RequestInit),
       languages: recording.languages,
       fileOf: recording.fileOf,
+      hint: recording.transcriptionHint,
     }),
     fill: createOpenAiFormFiller({
       getKey,

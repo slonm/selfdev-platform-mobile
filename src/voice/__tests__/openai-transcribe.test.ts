@@ -2,11 +2,12 @@ import { createGroqTranscriber, createOpenAiTranscriber, InvalidVoiceKeyError, M
 
 type Sent = { url: string; method: string; headers: Record<string, string>; parts: [string, unknown][] };
 
-function setup(opts: { key?: string | null; status?: number; reply?: unknown; languages?: string[] } = {}) {
+function setup(opts: { key?: string | null; status?: number; reply?: unknown; languages?: string[]; hint?: string } = {}) {
   const sent: Sent[] = [];
   const transcribe = createOpenAiTranscriber({
     getKey: async () => (opts.key === undefined ? 'sk-test' : opts.key),
     languages: opts.languages,
+    hint: opts.hint,
     form: () => {
       const parts: [string, unknown][] = [];
       return { parts, append: (name: string, value: unknown) => void parts.push([name, value]) };
@@ -47,6 +48,22 @@ describe('createOpenAiTranscriber', () => {
         ])
       );
     });
+  });
+
+  it('passes the style hint on as the prompt, which is how punctuation is asked for', async () => {
+    const { sent, transcribe } = setup({ hint: 'Сегодня гулял. Было хорошо.' });
+
+    await transcribe('file:///a.m4a');
+
+    expect(sent[0]!.parts).toContainEqual(['prompt', 'Сегодня гулял. Было хорошо.']);
+  });
+
+  it('sends no prompt when the app gives no hint, rather than an empty one', async () => {
+    const { sent, transcribe } = setup();
+
+    await transcribe('file:///a.m4a');
+
+    expect(sent[0]!.parts.map(([name]) => name)).not.toContain('prompt');
   });
 
   it('names the spoken languages when the app gives them, one part per language', async () => {
@@ -100,11 +117,12 @@ describe('createOpenAiTranscriber', () => {
 });
 
 describe('createGroqTranscriber', () => {
-  function groq(opts: { status?: number; reply?: unknown; languages?: string[] } = {}) {
+  function groq(opts: { status?: number; reply?: unknown; languages?: string[]; hint?: string } = {}) {
     const sent: Sent[] = [];
     const transcribe = createGroqTranscriber({
       getKey: async () => 'gsk-test',
       languages: opts.languages,
+      hint: opts.hint,
       form: () => {
         const parts: [string, unknown][] = [];
         return { parts, append: (name: string, value: unknown) => void parts.push([name, value]) };
@@ -154,5 +172,27 @@ describe('the uploaded file', () => {
     await transcribe('file:///a/1.m4a');
 
     expect(parts[0]).toEqual(['file', file]);
+  });
+});
+
+describe('the style hint through Groq', () => {
+  it('reaches Whisper as the prompt', async () => {
+    const sent: Sent[] = [];
+    const transcribe = createGroqTranscriber({
+      getKey: async () => 'gsk-test',
+      hint: 'Сегодня гулял. Было хорошо.',
+      form: () => {
+        const parts: [string, unknown][] = [];
+        return { parts, append: (name: string, value: unknown) => void parts.push([name, value]) };
+      },
+      fetch: async (url, init) => {
+        sent.push({ url, method: init.method, headers: init.headers, parts: (init.body as unknown as { parts: [string, unknown][] }).parts });
+        return { ok: true, status: 200, json: async () => ({ text: 'Гулял.' }) };
+      },
+    });
+
+    await transcribe('file:///a.m4a');
+
+    expect(sent[0]!.parts).toContainEqual(['prompt', 'Сегодня гулял. Было хорошо.']);
   });
 });
