@@ -42,7 +42,13 @@ export function useDictation(
   recorder: VoiceRecorder | undefined,
   voice: VoiceInput | undefined,
   setValues: SetValues,
-  keyElsewhere?: string
+  keyElsewhere?: string,
+  /**
+   * Called the moment a recording is kept, before it is transcribed. A form has nowhere to put it
+   * until it is saved, but a screen that writes its record straight away uses this to do so, and
+   * then calls `reset` so leaving does not discard what it has already stored.
+   */
+  onKept?: (field: string, uri: string) => void
 ) {
   const [active, setActive] = useState<{ field: string; phase: Phase } | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -163,6 +169,7 @@ export function useDictation(
       if (!mounted.current) return void voice?.discard(uri).catch(() => {});
       unsaved.current.add(uri);
       setValues((v) => ({ ...v, [audioField]: joined(v[audioField], uri, '\n') }));
+      onKept?.(t.field, uri);
       await transcribeNow(t.field, uri);
     });
 

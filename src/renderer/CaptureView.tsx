@@ -1,11 +1,11 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { DataStore, FieldValue } from '../data/store';
 import type { UserLayer } from '../user-layer/document';
 import type { ClassifyLabel, LabelVerdict } from '../voice/classify';
 import type { VoiceRecorder } from '../voice/voice';
-import type { Dictation } from './Dictation';
+import { DictationControls, useDictation, type Dictation } from './Dictation';
 
 type CaptureNode = Extract<UserLayer['screens'][string]['body'][number], { type: 'capture' }>;
 
@@ -16,7 +16,11 @@ type CaptureNode = Extract<UserLayer['screens'][string]['body'][number], { type:
  */
 const SURE_ENOUGH = 0.6;
 
-type Phase = 'idle' | 'recording' | 'transcribing' | 'classifying' | 'proposal';
+/** The text input of this screen, as the dictation controls name it; it belongs to no form. */
+const SAID = 'said';
+const SAID_AUDIO = 'saidAudio';
+
+type Phase = 'writing' | 'classifying' | 'proposal';
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -59,6 +63,14 @@ function confirmedValues(node: CaptureNode, verdicts: LabelVerdict[], picked: Se
   return values;
 }
 
+/**
+ * Where to go once the note is saved: the first confirmed class that names a screen. A class names
+ * one only when it cannot wait, so this is "how I am right now" and nothing else.
+ */
+export function opensAfter(node: CaptureNode, picked: Set<string>): string | undefined {
+  return node.labels.find((label) => picked.has(label.field) && label.then)?.then?.screen;
+}
+
 /** A capture screen with its own recorder (`useRecorder` is a hook, so it needs its own component). */
 export function VoiceCaptureView({
   node,
@@ -76,20 +88,12 @@ export function VoiceCaptureView({
 }
 
 /**
- * Where to go once the note is saved: the first confirmed class that names a screen. A class names
- * one only when it cannot wait, so this is "how I am right now" and nothing else.
- */
-export function opensAfter(node: CaptureNode, picked: Set<string>): string | undefined {
-  return node.labels.find((label) => picked.has(label.field) && label.then)?.then?.screen;
-}
-
-/**
- * Records one utterance and saves it before reading it.
+ * Records or takes one utterance, saves it before reading it, and offers the classes for checking.
  *
- * The order matters and is the whole point: `stop` writes the record with the audio and `raw`
- * straight away, so a refused transcription, a dead network or a phone call cannot lose what was
- * said. Transcription and classification then update that same record; the person corrects the
- * classes and confirms. Nothing here knows what the classes mean.
+ * The words are typed or dictated through the control every form uses, so a note is written where
+ * everything else is written. What this screen adds is the order: the record is written the moment
+ * a recording is kept (`onKept`), before transcription, so a refused service, a dead network or a
+ * phone call cannot lose what was said. Nothing here knows what the classes mean.
  */
 function CaptureView({
   node,
@@ -104,8 +108,9 @@ function CaptureView({
   recorder: VoiceRecorder;
   navigate: (id: string) => void;
 }) {
-  const [phase, setPhase] = useState<Phase>('idle');
-  const [text, setText] = useState('');
+  const words = voice.labels;
+  const [values, setValues] = useState<Record<string, FieldValue>>({});
+  const [phase, setPhase] = useState<Phase>('writing');
   const [verdicts, setVerdicts] = useState<LabelVerdict[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [error, setError] = useState('');
@@ -113,37 +118,44 @@ function CaptureView({
   // for the render, which may not read a ref.
   const row = useRef<string | null>(null);
   const [hasRow, setHasRow] = useState(false);
-  const busy = useRef(false);
+  const waiting = useRef(false);
+  // `kept` runs inside the hook below and must not name it before it exists.
+  const markSaved = useRef<() => void>(() => {});
   const keepRow = (id: string | null) => {
     row.current = id;
     setHasRow(id !== null);
   };
 
-  const words = voice.labels;
-  const update = (values: Record<string, FieldValue>) => {
-    if (row.current) store.update(node.collection, row.current, { ...current(), ...values });
+  const text = typeof values[SAID] === 'string' ? values[SAID] : '';
+  const current = () => store.list(node.collection).find((r) => r.id === row.current)?.values ?? {};
+  const update = (changed: Record<string, FieldValue>) => {
+    if (row.current) store.update(node.collection, row.current, { ...current(), ...changed });
   };
-  const current = () =>
-    store.list(node.collection).find((r) => r.id === row.current)?.values ?? {};
 
-  const start = async () => {
-    if (busy.current) return;
-    busy.current = true;
+  /**
+   * The recording is kept: write the row now. This is the line that makes the log the record of
+   * what was said rather than of what was successfully processed.
+   */
+  const kept = (_field: string, uri: string) => {
+    const started: Record<string, FieldValue> = {};
+    if (node.audioField) started[node.audioField] = uri;
+    if (node.stateField) started[node.stateField] = 'raw';
+    if (!row.current) keepRow(store.add(node.collection, started).id);
+    else update(started);
+    waiting.current = true;
     setError('');
-    try {
-      await recorder.start();
-      setPhase('recording');
-    } catch (e) {
-      setError(message(e));
-      setPhase('idle');
-    } finally {
-      busy.current = false;
-    }
+    markSaved.current();
   };
 
-  /** Reads the words and shows the proposal. A refused classifier leaves the note savable. */
-  const classifyNow = async (said: string) => {
+  const dictation = useDictation(recorder, voice.input, setValues, words.keyElsewhere, kept);
+  // Assigned in an effect, not during render: `kept` runs later and only needs the latest one.
+  useEffect(() => {
+    markSaved.current = dictation.reset;
+  });
+
+  const classify = async (said: string) => {
     setPhase('classifying');
+    update({ [node.textField]: said, ...(node.stateField ? { [node.stateField]: 'transcribed' } : {}) });
     try {
       const got = await voice.input.classify(said, labelsOf(node));
       setVerdicts(got);
@@ -158,129 +170,84 @@ function CaptureView({
     setPhase('proposal');
   };
 
-  /** A note typed rather than said. The row is written here, as `stop` writes it for a recording. */
-  const classifyWritten = async () => {
-    if (busy.current || text.trim() === '') return;
-    busy.current = true;
-    setError('');
-    try {
-      const values: Record<string, FieldValue> = { [node.textField]: text.trim() };
-      if (node.stateField) values[node.stateField] = 'transcribed';
-      if (!row.current) keepRow(store.add(node.collection, values).id);
-      else update(values);
-      await classifyNow(text.trim());
-    } finally {
-      busy.current = false;
+  // A dictation that has finished either brought words or found silence. Whisper answers a stock
+  // line over silence, so nothing is classified when the words came back empty.
+  useEffect(() => {
+    if (!waiting.current || dictation.active !== null) return;
+    waiting.current = false;
+    if (dictation.errors[SAID]) return;
+    const said = text.trim();
+    // Deferred: the work is asynchronous anyway, and an effect must not set state as it runs.
+    void (async () => {
+      if (said === '') setError(words.silence ?? 'Nothing was heard');
+      else await classify(said);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dictation.active]);
+
+  const classifyWritten = () => {
+    const said = text.trim();
+    if (said === '' || phase !== 'writing') return;
+    if (!row.current) {
+      const started: Record<string, FieldValue> = {};
+      if (node.stateField) started[node.stateField] = 'transcribed';
+      keepRow(store.add(node.collection, started).id);
     }
+    void classify(said);
+  };
+
+  const clear = () => {
+    keepRow(null);
+    setValues({});
+    setVerdicts([]);
+    setPicked(new Set());
+    setError('');
+    setPhase('writing');
+    dictation.reset();
   };
 
   const remove = () => {
     if (row.current) store.remove(node.collection, row.current);
-    keepRow(null);
-    setPhase('idle');
-    setText('');
-    setVerdicts([]);
-    setPicked(new Set());
-    setError('');
+    clear();
   };
-
-  const stop = async () => {
-    if (busy.current) return;
-    busy.current = true;
-    try {
-      const uri = await recorder.stop();
-      // Written first, read afterwards: this is the line that makes the log the record of what
-      // was said rather than of what was successfully processed.
-      const values: Record<string, FieldValue> = {};
-      if (node.audioField) values[node.audioField] = uri;
-      if (node.stateField) values[node.stateField] = 'raw';
-      keepRow(store.add(node.collection, values).id);
-      setPhase('transcribing');
-      let said: string;
-      try {
-        said = await voice.input.transcribe(uri);
-      } catch (e) {
-        setError(message(e));
-        setPhase('idle');
-        return;
-      }
-      if (said === '') {
-        // Silence. The recording stays, so a wrong verdict loses nothing, but nothing is
-        // classified: Whisper writes a stock line over silence and it would be labelled as a note.
-        setError(words.silence ?? 'Nothing was heard');
-        setPhase('idle');
-        return;
-      }
-      setText(said);
-      update({ [node.textField]: said, ...(node.stateField ? { [node.stateField]: 'transcribed' } : {}) });
-      await classifyNow(said);
-    } catch (e) {
-      setError(message(e));
-      setPhase('idle');
-    } finally {
-      busy.current = false;
-    }
-  };
-
-  const toggle = (field: string) =>
-    setPicked((on) => {
-      const next = new Set(on);
-      if (next.has(field)) next.delete(field);
-      else next.add(field);
-      return next;
-    });
 
   const save = () => {
     update({ ...confirmedValues(node, verdicts, picked), ...(node.stateField ? { [node.stateField]: 'confirmed' } : {}) });
     const next = opensAfter(node, picked);
-    keepRow(null);
-    setPhase('idle');
-    setText('');
-    setVerdicts([]);
-    setPicked(new Set());
-    setError('');
+    clear();
     // No question first: the tick is the answer, and unticking is how the person says no.
     if (next) navigate(next);
   };
 
-  const working = phase === 'transcribing' || phase === 'classifying';
   return (
     <View style={styles.capture}>
-      {phase === 'idle' && (
-        <View style={styles.capture}>
+      {phase === 'writing' && (
+        <View style={styles.field}>
+          <Text style={styles.label}>{words.write ?? words.dictate}</Text>
           <TextInput
             accessibilityLabel={words.write ?? words.dictate}
             multiline
             value={text}
-            onChangeText={setText}
-            style={styles.input}
+            onChangeText={(t) => setValues((v) => ({ ...v, [SAID]: t }))}
+            style={[styles.input, styles.inputMultiline]}
           />
-          <Pressable accessibilityRole="button" onPress={start} style={styles.button}>
-            <Text style={styles.buttonText}>{words.record ?? words.dictate}</Text>
-          </Pressable>
-          {text.trim() !== '' && (
-            <Pressable accessibilityRole="button" onPress={() => void classifyWritten()} style={styles.button}>
+          <DictationControls
+            target={{ field: SAID, label: words.write ?? words.dictate, audioField: SAID_AUDIO }}
+            text={text}
+            state={dictation}
+            labels={words}
+          />
+          {text.trim() !== '' && !dictation.busy && (
+            <Pressable accessibilityRole="button" onPress={classifyWritten} style={styles.button}>
               <Text style={styles.buttonText}>{words.classify ?? words.sort}</Text>
-            </Pressable>
-          )}
-          {hasRow && (
-            <Pressable accessibilityRole="button" onPress={remove} style={[styles.button, styles.recording]}>
-              <Text style={styles.buttonText}>{words.remove ?? 'Delete'}</Text>
             </Pressable>
           )}
         </View>
       )}
-      {phase === 'recording' && (
-        <Pressable accessibilityRole="button" onPress={stop} style={[styles.button, styles.recording]}>
-          <Text style={styles.buttonText}>{words.stop}</Text>
-        </Pressable>
-      )}
-      {working && (
+      {phase === 'classifying' && (
         <View style={styles.working}>
           <ActivityIndicator />
-          <Text style={styles.note}>
-            {phase === 'transcribing' ? words.transcribing : (words.classifying ?? words.sorting)}
-          </Text>
+          <Text style={styles.note}>{words.classifying ?? words.sorting}</Text>
         </View>
       )}
       {error !== '' && <Text style={styles.error}>{error}</Text>}
@@ -296,7 +263,14 @@ function CaptureView({
                 accessibilityRole="checkbox"
                 accessibilityLabel={label.label}
                 accessibilityState={{ checked: on }}
-                onPress={() => toggle(label.field)}
+                onPress={() =>
+                  setPicked((chosen) => {
+                    const next = new Set(chosen);
+                    if (next.has(label.field)) next.delete(label.field);
+                    else next.add(label.field);
+                    return next;
+                  })
+                }
                 style={styles.choice}
               >
                 <Text style={[styles.box, on && styles.boxOn]}>{on ? '×' : ' '}</Text>
@@ -310,27 +284,32 @@ function CaptureView({
           <Pressable accessibilityRole="button" onPress={save} style={styles.button}>
             <Text style={styles.buttonText}>{words.save ?? node.submitLabel}</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" onPress={remove} style={[styles.button, styles.recording]}>
-            <Text style={styles.buttonText}>{words.remove ?? 'Delete'}</Text>
-          </Pressable>
         </View>
+      )}
+      {hasRow && phase !== 'classifying' && (
+        <Pressable accessibilityRole="button" onPress={remove} style={[styles.button, styles.remove]}>
+          <Text style={styles.buttonText}>{words.remove ?? 'Delete'}</Text>
+        </Pressable>
       )}
     </View>
   );
 }
 
 const ACCENT = '#2f5dd6';
+// The same shapes the forms use, so a note is written where everything else is written.
 const styles = StyleSheet.create({
   capture: { gap: 10 },
+  field: { gap: 6 },
+  label: { fontSize: 14, color: '#444' },
+  input: { minHeight: 44, borderRadius: 8, borderWidth: 1, borderColor: '#ccd', paddingHorizontal: 12, fontSize: 16 },
+  inputMultiline: { minHeight: 88, textAlignVertical: 'top', paddingTop: 10 },
   button: { minHeight: 44, borderRadius: 8, backgroundColor: ACCENT, alignItems: 'center', justifyContent: 'center' },
   buttonText: { fontSize: 16, color: '#fff', fontWeight: '600' },
-  recording: { backgroundColor: '#b3261e' },
+  remove: { backgroundColor: '#b3261e' },
   working: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   error: { fontSize: 13, color: '#b3261e' },
   proposal: { gap: 10 },
   said: { fontSize: 16, color: '#111' },
-  input: { minHeight: 88, borderRadius: 8, borderWidth: 1, borderColor: '#ccd', paddingHorizontal: 12,
-    paddingTop: 10, fontSize: 16, textAlignVertical: 'top' },
   note: { fontSize: 13, color: '#555' },
   choice: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
   choiceText: { flex: 1 },

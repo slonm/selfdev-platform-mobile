@@ -129,8 +129,9 @@ async function setup(voice?: VoiceInput) {
   return { store, user };
 }
 
-const record = () => screen.getByRole('button', { name: 'Record' });
-const stopIt = () => screen.getByRole('button', { name: 'Stop' });
+// The same control the forms use, which names itself after the field it serves.
+const record = () => screen.getByRole('button', { name: 'Dictate: Write it' });
+const stopIt = () => screen.getByRole('button', { name: 'Stop: Write it' });
 const box = (name: string) => screen.getByRole('checkbox', { name });
 
 describe('capturing one note', () => {
@@ -317,7 +318,7 @@ describe('capturing one note', () => {
     await user.press(screen.getByRole('button', { name: 'Save note' }));
 
     await waitFor(() => expect(store.list('notes')[0]!.values.state).toBe('confirmed'));
-    expect(screen.getByRole('button', { name: 'Record' })).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Dictate: Write it' })).toBeOnTheScreen();
   });
 
   it('takes a note typed instead of said, and reads it the same way', async () => {
@@ -379,6 +380,6 @@ describe('capturing one note', () => {
   it('offers nothing to record when the app gives no voice input', async () => {
     await setup();
 
-    expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Dictate: Write it' })).toBeNull();
   });
 });
