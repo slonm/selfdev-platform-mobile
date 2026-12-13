@@ -12,6 +12,12 @@ export type JsonAsk = {
   schema: object;
   /** Names the schema in the request; appears in the service's own error messages. */
   schemaName: string;
+  /**
+   * Whether the service must hold the answer to the schema. Default true, which is right when the
+   * service also *forces* the shape. Groq only validates: a key the model left out fails the whole
+   * request, so an ask whose schema nests objects sets this false and checks the answer itself.
+   */
+  strict?: boolean;
 };
 
 /** How one service is asked, and where its reply keeps the JSON text. */
@@ -37,13 +43,13 @@ type ChatReply = { choices?: { message?: { content?: unknown } }[] };
 export const OPENAI: Service = {
   name: 'OpenAI',
   endpoint: 'https://api.openai.com/v1/responses',
-  request: ({ model, instructions, input, schema, schemaName }) => ({
+  request: ({ model, instructions, input, schema, schemaName, strict = true }) => ({
     model,
     instructions,
     input,
     store: false,
     reasoning: { effort: 'low' },
-    text: { format: { type: 'json_schema', name: schemaName, strict: true, schema } },
+    text: { format: { type: 'json_schema', name: schemaName, strict, schema } },
   }),
   answerOf: (reply) =>
     (reply as ResponsesReply).output
@@ -54,14 +60,14 @@ export const OPENAI: Service = {
 export const GROQ: Service = {
   name: 'Groq',
   endpoint: 'https://api.groq.com/openai/v1/chat/completions',
-  request: ({ model, instructions, input, schema, schemaName }) => ({
+  request: ({ model, instructions, input, schema, schemaName, strict = true }) => ({
     model,
     messages: [
       { role: 'system', content: instructions },
       { role: 'user', content: input },
     ],
     reasoning_effort: 'low',
-    response_format: { type: 'json_schema', json_schema: { name: schemaName, strict: true, schema } },
+    response_format: { type: 'json_schema', json_schema: { name: schemaName, strict, schema } },
   }),
   answerOf: (reply) => (reply as ChatReply).choices?.[0]?.message?.content,
 };

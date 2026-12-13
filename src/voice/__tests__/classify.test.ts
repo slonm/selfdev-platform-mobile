@@ -57,6 +57,16 @@ describe('classifying one note', () => {
     expect(format.schema.properties.state.description).toContain('How the person feels');
   });
 
+  it('lets the schema guide rather than bind, because a validator that cannot force only refuses', async () => {
+    // Groq rejected a whole answer over one payload key the model left out; it validates without
+    // forcing. The verdicts are checked here instead.
+    const { classify, sent } = setup(answered({}));
+
+    await classify('x', labels);
+
+    expect((sent[0]!.body.text as any).format.strict).toBe(false);
+  });
+
   it('asks for a payload field as a string, with an empty one meaning nothing was said', async () => {
     const { classify, sent } = setup(answered({}));
 
@@ -167,6 +177,7 @@ describe('classifying through Groq', () => {
     expect(sent[0]!.url).toBe('https://api.groq.com/openai/v1/chat/completions');
     expect(sent[0]!.body.model).toBe('openai/gpt-oss-120b');
     expect((sent[0]!.body.response_format as any).json_schema.name).toBe('labels');
+    expect((sent[0]!.body.response_format as any).json_schema.strict).toBe(false);
     expect(got[0]!.picked).toBe(true);
   });
 });

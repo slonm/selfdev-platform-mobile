@@ -25,7 +25,8 @@ const INSTRUCTIONS = [
   'so rather than reaching for the nearest one. Judge only by what the note says, never by what it',
   'might imply about the person. `why` is one short phrase in the language of the note. `confidence`',
   'is 0 to 1 and should be low whenever the note is ambiguous, too short to tell, or could as easily',
-  'be another class. A payload field is filled only from what the note says; otherwise it is empty.',
+  'be another class. Answer with every field of every class, always: a payload field the note does',
+  'not mention is an empty string, never a missing key.',
 ].join(' ');
 
 /**
@@ -117,6 +118,10 @@ function classifier(service: Service, model: () => Promise<string>, deps: JsonSe
       input: text,
       schema: schemaOf(labels),
       schemaName: 'labels',
+      // Not strict: a service that validates without forcing (Groq) throws the whole answer away
+      // over one payload key the model left out. `verdictOf` reads a partial answer safely, so the
+      // schema guides and this file checks.
+      strict: false,
     });
     return labels.map((label) => verdictOf(label, answers[label.tag]));
   };
