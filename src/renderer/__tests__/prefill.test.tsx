@@ -1,0 +1,120 @@
+import { render, screen, userEvent, waitFor } from '@testing-library/react-native';
+
+import { createMemoryStore } from '../../data/memory-store';
+import type { UserLayer } from '../../user-layer/document';
+import type { FillAnswers, FillQuestion } from '../../voice/openai-fill';
+import type { VoiceInput } from '../../voice/voice';
+import { LayerView } from '../LayerView';
+
+const layer: UserLayer = {
+  schemaVersion: 1,
+  collections: {
+    evening: { fields: { body: { type: 'number' }, note: { type: 'text' } } },
+    todaysNotes: { fields: { text: { type: 'text' }, said: { type: 'text' } } },
+  },
+  screens: {
+    evening: {
+      title: 'Evening',
+      body: [
+        {
+          type: 'form',
+          collection: 'evening',
+          submitLabel: 'Save',
+          prefillFrom: { collection: 'todaysNotes', fields: ['text', 'said'] },
+          fields: [
+            { type: 'scale', field: 'body', label: 'Body', min: 0, max: 4 },
+            { type: 'textInput', field: 'note', label: 'Note', multiline: true },
+          ],
+        },
+      ],
+    },
+  },
+  tabs: [{ screen: 'evening', title: 'Evening' }],
+};
+
+const labels = {
+  dictate: 'Dictate',
+  stop: 'Stop',
+  transcribing: 'Transcribing…',
+  retry: 'Transcribe again',
+  keyPrompt: 'OpenAI key',
+  keySave: 'Save key',
+  sort: 'Sort into questions',
+  sorting: 'Sorting…',
+  prefill: 'Fill from the day',
+};
+
+function fakeVoice(answers: FillAnswers = { body: 3, note: 'walked' }) {
+  const asked: { text: string; questions: FillQuestion[] }[] = [];
+  const voice: VoiceInput = {
+    useRecorder: () => ({ start: async () => {}, stop: async () => 'file:///a.m4a', cancel: async () => {} }),
+    transcribe: async () => '',
+    classify: async () => [],
+    fill: async (text, questions) => {
+      asked.push({ text, questions });
+      return answers;
+    },
+    saveKey: async () => {},
+    discard: async () => {},
+  };
+  return { voice, asked };
+}
+
+async function setup(notes: Record<string, string>[], voice: VoiceInput) {
+  const store = createMemoryStore(() => 1000);
+  for (const values of notes) store.add('todaysNotes', values);
+  const user = userEvent.setup();
+  await render(<LayerView layer={layer} store={store} voice={{ input: voice, labels }} />);
+  return { store, user };
+}
+
+const prefill = () => screen.getByRole('button', { name: 'Fill from the day' });
+
+describe('a form filling itself from what is already written', () => {
+  it('offers the button when there is something to read', async () => {
+    const { voice } = fakeVoice();
+    await setup([{ text: 'прогулка дала сил' }], voice);
+
+    expect(prefill()).toBeOnTheScreen();
+  });
+
+  it('sends the named fields of every record as one text', async () => {
+    const { voice, asked } = fakeVoice();
+    const { user } = await setup(
+      [{ text: 'прогулка дала сил', said: 'утром' }, { text: 'поговорил с мамой' }],
+      voice
+    );
+
+    await user.press(prefill());
+
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]!.text).toContain('прогулка дала сил');
+    expect(asked[0]!.text).toContain('утром');
+    expect(asked[0]!.text).toContain('поговорил с мамой');
+    expect(asked[0]!.questions.map((q) => q.field)).toEqual(['body', 'note']);
+  });
+
+  it('puts the answers into the form for checking, without saving anything', async () => {
+    const { voice } = fakeVoice({ body: 3, note: 'walked' });
+    const { store, user } = await setup([{ text: 'прогулка' }], voice);
+
+    await user.press(prefill());
+
+    await waitFor(() => expect(screen.getByDisplayValue('walked')).toBeOnTheScreen());
+    expect(store.list('evening')).toHaveLength(0);
+  });
+
+  it('does not offer the button when the day holds nothing yet', async () => {
+    const { voice } = fakeVoice();
+    await setup([], voice);
+
+    expect(screen.queryByRole('button', { name: 'Fill from the day' })).toBeNull();
+  });
+
+  it('ignores a record whose fields are all empty', async () => {
+    const { voice } = fakeVoice();
+    await setup([{ text: '  ' }], voice);
+
+    expect(screen.queryByRole('button', { name: 'Fill from the day' })).toBeNull();
+  });
+});

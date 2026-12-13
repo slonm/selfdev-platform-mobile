@@ -598,6 +598,186 @@ describe('validateLayer', () => {
     });
   });
 
+  describe('a form that offers to fill itself from other records', () => {
+    function withPrefill(): any {
+      const layer = sampleLayer();
+      layer.collections.notes = { fields: { text: { type: 'text' }, said: { type: 'text' } } };
+      layer.screens.today.body[1].prefillFrom = { collection: 'notes', fields: ['text', 'said'] };
+      return layer;
+    }
+
+    it('accepts a form naming a collection and the fields to read', () => {
+      expect(validateLayer(withPrefill()).ok).toBe(true);
+    });
+
+    it('rejects a collection that does not exist', () => {
+      const layer = withPrefill();
+      layer.screens.today.body[1].prefillFrom.collection = 'missing';
+
+      expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'prefillFrom', 'collection']]);
+    });
+
+    it('rejects a field the collection does not have', () => {
+      const layer = withPrefill();
+      layer.screens.today.body[1].prefillFrom.fields = ['text', 'nowhere'];
+
+      expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'prefillFrom', 'fields', 1]]);
+    });
+
+    it('rejects reading a number field, which has no words to sort', () => {
+      const layer = withPrefill();
+      layer.collections.notes.fields.score = { type: 'number' };
+      layer.screens.today.body[1].prefillFrom.fields = ['score'];
+
+      expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'prefillFrom', 'fields', 0]]);
+    });
+
+    it('rejects a form filling itself from its own collection, which would echo what is there', () => {
+      const layer = withPrefill();
+      layer.screens.today.body[1].prefillFrom = { collection: 'diary', fields: ['note'] };
+
+      expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'prefillFrom', 'collection']]);
+    });
+
+    it('needs at least one field, because an empty list would fill nothing', () => {
+      const layer = withPrefill();
+      layer.screens.today.body[1].prefillFrom.fields = [];
+
+      expect(errorPaths(layer)).toContainEqual(['screens', 'today', 'body', 1, 'prefillFrom', 'fields']);
+    });
+  });
+
+  describe('a capture node', () => {
+    function withCapture(): any {
+      const layer = sampleLayer();
+      layer.collections.notes = {
+        fields: {
+          text: { type: 'text' },
+          textAudio: { type: 'text' },
+          why: { type: 'text' },
+          state: { type: 'text' },
+          channel: { type: 'text' },
+          idea: { type: 'number' },
+          forces: { type: 'number' },
+        },
+      };
+      layer.screens.capture = {
+        title: 'Say it',
+        body: [
+          {
+            type: 'capture',
+            collection: 'notes',
+            textField: 'text',
+            audioField: 'textAudio',
+            whyField: 'why',
+            stateField: 'state',
+            submitLabel: 'Save',
+            labels: [
+              { field: 'idea', label: 'Idea', about: 'A thought of their own worth keeping.' },
+              {
+                field: 'forces',
+                label: 'Forces',
+                about: 'What gave them strength today.',
+                payload: [{ field: 'channel', about: 'Which source', options: ['body', 'social'] }],
+              },
+            ],
+          },
+        ],
+      };
+      layer.tabs.push({ screen: 'capture', title: 'Say it' });
+      return layer;
+    }
+
+    it('accepts a screen that records, classifies and saves one note', () => {
+      expect(validateLayer(withCapture()).ok).toBe(true);
+    });
+
+    it('rejects a capture writing into a collection that does not exist', () => {
+      const layer = withCapture();
+      layer.screens.capture.body[0].collection = 'missing';
+
+      expect(errorPaths(layer)).toEqual([['screens', 'capture', 'body', 0, 'collection']]);
+    });
+
+    it('rejects a capture writing into a computed collection', () => {
+      const layer = withCapture();
+      layer.collections.notes.compute = 'avg';
+      layer.scripts = {
+        avg: { source: 'function main() { return []; }', tests: [{ name: 'e', input: {}, expect: [] }] },
+      };
+
+      expect(errorPaths(layer)).toContainEqual(['screens', 'capture', 'body', 0, 'collection']);
+    });
+
+    it('rejects a text field that is not one of the collection', () => {
+      const layer = withCapture();
+      layer.screens.capture.body[0].textField = 'mood';
+
+      expect(errorPaths(layer)).toEqual([['screens', 'capture', 'body', 0, 'textField']]);
+    });
+
+    it('rejects an audio field that is not text', () => {
+      const layer = withCapture();
+      layer.screens.capture.body[0].audioField = 'idea';
+
+      expect(errorPaths(layer)).toEqual([['screens', 'capture', 'body', 0, 'audioField']]);
+    });
+
+    it('rejects an audio field that is the text field itself, which would overwrite the words', () => {
+      const layer = withCapture();
+      layer.screens.capture.body[0].audioField = 'text';
+
+      expect(errorPaths(layer)).toEqual([['screens', 'capture', 'body', 0, 'audioField']]);
+    });
+
+    it('rejects a label stored in a field that is not a number', () => {
+      const layer = withCapture();
+      layer.screens.capture.body[0].labels[0].field = 'why';
+
+      expect(errorPaths(layer)).toEqual([['screens', 'capture', 'body', 0, 'labels', 0, 'field']]);
+    });
+
+    it('rejects two labels sharing one field, which could not both be stored', () => {
+      const layer = withCapture();
+      layer.screens.capture.body[0].labels[1].field = 'idea';
+
+      expect(errorPaths(layer)).toEqual([['screens', 'capture', 'body', 0, 'labels', 1, 'field']]);
+    });
+
+    it('rejects a payload field that is not a text field of the collection', () => {
+      const layer = withCapture();
+      layer.screens.capture.body[0].labels[1].payload[0].field = 'nowhere';
+
+      expect(errorPaths(layer)).toEqual([
+        ['screens', 'capture', 'body', 0, 'labels', 1, 'payload', 0, 'field'],
+      ]);
+    });
+
+    it('rejects a capture with no labels, which would have nothing to decide', () => {
+      const layer = withCapture();
+      layer.screens.capture.body[0].labels = [];
+
+      expect(errorPaths(layer)).toContainEqual(['screens', 'capture', 'body', 0, 'labels']);
+    });
+
+    it('needs a description per label, because that is what the model is told', () => {
+      const layer = withCapture();
+      delete layer.screens.capture.body[0].labels[0].about;
+
+      expect(errorPaths(layer)).toContainEqual(['screens', 'capture', 'body', 0, 'labels', 0, 'about']);
+    });
+
+    it('leaves the optional fields optional', () => {
+      const layer = withCapture();
+      const node = layer.screens.capture.body[0];
+      delete node.audioField;
+      delete node.whyField;
+      delete node.stateField;
+
+      expect(validateLayer(layer).ok).toBe(true);
+    });
+  });
+
   it('reports something readable for every error', () => {
     const r = validateLayer({ schemaVersion: 1 });
 

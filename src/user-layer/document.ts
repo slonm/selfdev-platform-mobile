@@ -115,6 +115,25 @@ function isWholeStepCount(min: number, max: number, step: number): boolean {
 
 const inputSchema = z.discriminatedUnion('type', [scaleSchema, sliderSchema, textInputSchema]);
 
+/** A value a class needs when it applies: which channel, which book. */
+const capturePayloadSchema = z.strictObject({
+  /** Text field of the same collection the value is stored in. */
+  field: z.string(),
+  /** What the value is, in the model's own words. */
+  about: z.string(),
+  /** When the value is one of a fixed set, the set; a value outside it is dropped. */
+  options: z.array(z.string()).min(2).optional(),
+});
+
+/** One class a captured note can be given; its 0/1 field says whether the person confirmed it. */
+const captureLabelSchema = z.strictObject({
+  field: z.string(),
+  label: z.string(),
+  /** What this class is. It is what the model is told, so it is required and not decorative. */
+  about: z.string(),
+  payload: z.array(capturePayloadSchema).optional(),
+});
+
 /**
  * Shows a node only while the newest record of `newer` is newer than every record of `than` (or `than`
  * is empty), and, with `withinHours`, no older than that: a prompt that appears when something
@@ -143,6 +162,14 @@ const nodeSchema = z.discriminatedUnion('type', [
      */
     saveOnChange: z.boolean().optional(),
     fields: z.array(inputSchema).min(1),
+    /**
+     * Offers to fill this form from what another collection already holds: the newest records'
+     * `fields` are joined into one text and sorted into the inputs, as a dictated answer is. The
+     * evening questionnaire uses it to start from the day's notes instead of asking for them twice.
+     */
+    prefillFrom: z
+      .strictObject({ collection: z.string(), fields: z.array(z.string()).min(1) })
+      .optional(),
     /** An app action run right after the record is saved, so one button answers and acts. */
     action: z.string().optional(),
     /** The button is available only once every scale has an answer; text inputs stay optional. */
@@ -169,6 +196,26 @@ const nodeSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('button'), label: z.string(), navigate: z.string(), ...common }),
   /** Runs an action the app provides (see `AppAction`), e.g. importing a file. */
   z.strictObject({ type: z.literal('action'), label: z.string(), action: z.string(), ...common }),
+  /**
+   * Record one utterance, have it classified, and save it with the classes the person confirmed.
+   * The record is written when the recording stops, before transcription or classification, so a
+   * lost connection or a phone call cannot lose what was said; `stateField` follows it from there.
+   */
+  z.strictObject({
+    type: z.literal('capture'),
+    collection: z.string(),
+    submitLabel: z.string(),
+    /** Text field holding the words, transcribed from the recording. */
+    textField: z.string(),
+    /** Text field keeping the recording's file URI. */
+    audioField: z.string().optional(),
+    /** Text field for the classifier's one-line reason, shown beside the classes. */
+    whyField: z.string().optional(),
+    /** Text field following the row from `raw` through `transcribed` and `classified`. */
+    stateField: z.string().optional(),
+    labels: z.array(captureLabelSchema).min(1),
+    ...common,
+  }),
   /** Start/stop timer; each stop adds a record with the elapsed whole seconds in number `field`. */
   z.strictObject({ type: z.literal('stopwatch'), collection: z.string(), field: z.string(), label: z.string(), ...common }),
 ]);
@@ -294,9 +341,53 @@ function checkReferences(layer: UserLayer, actions: readonly string[]): Validati
       if (node.type === 'form' && node.action !== undefined && !actions.includes(node.action)) {
         fail([...at, 'action'], `the app has no action "${node.action}"`);
       }
-      if ((node.type === 'form' || node.type === 'stopwatch') && layer.collections[node.collection]?.compute !== undefined) {
+      if (
+        (node.type === 'form' || node.type === 'stopwatch' || node.type === 'capture') &&
+        layer.collections[node.collection]?.compute !== undefined
+      ) {
         fail([...at, 'collection'], `"${node.collection}" is computed and cannot be written`);
         return;
+      }
+      if (node.type === 'capture') {
+        const text = (key: 'textField' | 'audioField' | 'whyField' | 'stateField') => {
+          const field = node[key];
+          if (field === undefined) return;
+          if (fieldType(node.collection, field) !== 'text') {
+            fail([...at, key], `"${field}" is not a text field of "${node.collection}"`);
+          } else if (key !== 'textField' && field === node.textField) {
+            fail([...at, key], `"${field}" already holds the words of the note`);
+          }
+        };
+        (['textField', 'audioField', 'whyField', 'stateField'] as const).forEach(text);
+        node.labels.forEach((label, l) => {
+          const path = [...at, 'labels', l];
+          if (fieldType(node.collection, label.field) !== 'number') {
+            fail([...path, 'field'], `"${label.field}" is not a number field of "${node.collection}"`);
+          } else if (node.labels.findIndex((other) => other.field === label.field) < l) {
+            fail([...path, 'field'], `"${label.field}" already stores another class`);
+          }
+          label.payload?.forEach((value, v) => {
+            if (fieldType(node.collection, value.field) !== 'text') {
+              fail([...path, 'payload', v, 'field'], `"${value.field}" is not a text field of "${node.collection}"`);
+            }
+          });
+        });
+        return;
+      }
+      if (node.type === 'form' && node.prefillFrom !== undefined) {
+        const from = node.prefillFrom;
+        const at2 = [...at, 'prefillFrom'];
+        if (!Object.hasOwn(layer.collections, from.collection)) {
+          fail([...at2, 'collection'], `no collection "${from.collection}"`);
+        } else if (from.collection === node.collection) {
+          fail([...at2, 'collection'], `"${from.collection}" is what this form writes, so it cannot fill it`);
+        } else {
+          from.fields.forEach((field, f) => {
+            if (fieldType(from.collection, field) !== 'text') {
+              fail([...at2, 'fields', f], `"${field}" is not a text field of "${from.collection}"`);
+            }
+          });
+        }
       }
       if (node.type === 'form') {
         if (!node.saveOnChange && node.submitLabel === undefined) {

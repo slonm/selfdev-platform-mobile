@@ -14,6 +14,7 @@ import { adoptDefaultLayer } from '../user-layer/adopt-default';
 import type { Reminder, UserLayer } from '../user-layer/document';
 import { accept, discard, launchStarted, launchSucceeded, rendered, undo, type History } from '../user-layer/history';
 import { restoreHistory } from '../user-layer/restore';
+import { createGroqClassifier, createOpenAiClassifier } from '../voice/classify';
 import { createGroqFormFiller, createOpenAiFormFiller } from '../voice/openai-fill';
 import { createGroqTranscriber, createOpenAiTranscriber } from '../voice/openai-transcribe';
 import type { VoiceInput, VoiceRecording } from '../voice/voice';
@@ -459,6 +460,7 @@ function withTranscription(recording: VoiceRecording, kv: KeyValue, secrets: Sec
         fileOf: recording.fileOf,
       }),
       fill: createGroqFormFiller({ getKey: getGroqKey, fetch: (url, init) => fetch(url, init) }),
+      classify: createGroqClassifier({ getKey: getGroqKey, fetch: (url, init) => fetch(url, init) }),
       saveKey: (key) => secrets.set(GROQ_KEY, key),
       hasKey: async () => !!(await getGroqKey()),
     };
@@ -472,6 +474,11 @@ function withTranscription(recording: VoiceRecording, kv: KeyValue, secrets: Sec
       fileOf: recording.fileOf,
     }),
     fill: createOpenAiFormFiller({
+      getKey,
+      model: async () => (await openAiAgent())?.settings.model ?? DEFAULT_MODELS.openai,
+      fetch: (url, init) => fetch(url, init),
+    }),
+    classify: createOpenAiClassifier({
       getKey,
       model: async () => (await openAiAgent())?.settings.model ?? DEFAULT_MODELS.openai,
       fetch: (url, init) => fetch(url, init),

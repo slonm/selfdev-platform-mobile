@@ -62,6 +62,7 @@ function fakeVoice(transcripts: (string | Error | Promise<string>)[] = ['walked 
     saveKey: async (key) => void calls.push(`key ${key}`),
     discard: async (uri) => void calls.push(`discard ${uri}`),
     fill: async () => ({}),
+    classify: async () => [],
   };
   return { voice, calls, recorder };
 }

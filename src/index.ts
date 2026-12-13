@@ -21,6 +21,8 @@ export * from './user-layer/adopt-default';
 export * from './user-layer/document';
 export * from './user-layer/history';
 export * from './user-layer/restore';
+export * from './voice/classify';
+export * from './voice/json-service';
 export * from './voice/openai-fill';
 export * from './voice/openai-transcribe';
 export * from './voice/voice';

@@ -1,3 +1,4 @@
+import type { ClassifyLabel, LabelVerdict } from './classify';
 import type { FillAnswers, FillQuestion } from './openai-fill';
 
 /**
@@ -28,6 +29,8 @@ export type VoiceRecording = {
 export type VoiceInput = VoiceRecording & {
   transcribe(uri: string): Promise<string>;
   fill(text: string, questions: FillQuestion[]): Promise<FillAnswers>;
+  /** Labels one note against a list of classes, for the person to correct before it is saved. */
+  classify(text: string, labels: ClassifyLabel[]): Promise<LabelVerdict[]>;
   saveKey(key: string): Promise<void>;
   /** Whether a key is saved; with `keyElsewhere`, no recording starts without one. */
   hasKey?(): Promise<boolean>;
@@ -43,6 +46,12 @@ export type VoiceLabels = {
   keySave: string;
   sort: string;
   sorting: string;
+  /** Word on the button that fills a form from another collection (`prefillFrom`). */
+  prefill?: string;
+  /** Words of the capture screen: recording, what it is doing, and saving the note. */
+  record?: string;
+  classifying?: string;
+  save?: string;
   /** Said under the field when the key is missing or refused, instead of asking for it there. */
   keyElsewhere?: string;
 };

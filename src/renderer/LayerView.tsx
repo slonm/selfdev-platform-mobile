@@ -6,7 +6,8 @@ import { withComputed } from '../data/computed-store';
 import type { DataRecord, DataStore, FieldValue } from '../data/store';
 import type { UserLayer } from '../user-layer/document';
 import { layoutDays, spanOf, type Cell, type Point, type Span } from './chart-days';
-import { DictationControls, useDictation, type Dictation } from './Dictation';
+import { VoiceCaptureView } from './CaptureView';
+import { DictationControls, type DictationState, useDictation, type Dictation } from './Dictation';
 import type { FillQuestion } from '../voice/openai-fill';
 import type { VoiceRecorder } from '../voice/voice';
 
@@ -198,8 +199,11 @@ function NodeView({
     case 'text':
       return <Text style={styles.text}>{node.value}</Text>;
     case 'form':
+      // A form that saves on change takes scales and sliders only, so it has nothing to prefill.
       if (node.saveOnChange) return <SavingFormView node={node} store={store} fields={fields} run={run} slider={slider} />;
-      return voice && node.fields.some((i) => i.type === 'textInput' && (i.audioField !== undefined || i.fillsForm)) ? (
+      return voice &&
+        (node.prefillFrom !== undefined ||
+          node.fields.some((i) => i.type === 'textInput' && (i.audioField !== undefined || i.fillsForm))) ? (
         <VoiceFormView node={node} store={store} fields={fields} run={run} slider={slider} voice={voice} />
       ) : (
         <FormView node={node} store={store} fields={fields} run={run} slider={slider} />
@@ -222,6 +226,9 @@ function NodeView({
       return <ActionButton node={node} run={run} />;
     case 'stopwatch':
       return <StopwatchView node={node} store={store} />;
+    case 'capture':
+      // Without the app's voice input there is nothing to record with, so the node shows nothing.
+      return voice ? <VoiceCaptureView node={node} store={store} voice={voice} /> : null;
     case 'button':
       return (
         <Pressable accessibilityRole="button" onPress={() => navigate(node.navigate)} style={styles.button}>
@@ -356,6 +363,15 @@ function FormView({ node, store, fields, run, slider, voice, recorder }: FormPro
 
   return (
     <View style={styles.card}>
+      {voice && node.prefillFrom && (
+        <PrefillButton
+          from={node.prefillFrom}
+          store={store}
+          questions={questions}
+          state={dictation}
+          label={voice.labels.prefill ?? voice.labels.sort}
+        />
+      )}
       {node.fields.map((input) =>
         input.type === 'scale' ? (
           <ScaleButtons
@@ -418,6 +434,58 @@ function FormView({ node, store, fields, run, slider, voice, recorder }: FormPro
  * What a form asks besides the input that answers it whole, as the model is told it. A scale without
  * step words takes its field's value words when they name every step (a yes/no flag).
  */
+/** The words another collection already holds, as one text: what a prefill is sorted from. */
+function textOf(store: DataStore, from: { collection: string; fields: string[] }): string {
+  return store
+    .list(from.collection)
+    .map((record) =>
+      from.fields
+        .map((field) => record.values[field])
+        .filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+        .join(' ')
+    )
+    .filter((line) => line !== '')
+    .join('\n');
+}
+
+/**
+ * Offers to fill the form from what another collection holds — the day's notes, typically — through
+ * the same sorting a dictated answer goes through. It fills the inputs and saves nothing: the
+ * person still reads and submits.
+ */
+function PrefillButton({
+  from,
+  store,
+  questions,
+  state,
+  label,
+}: {
+  from: { collection: string; fields: string[] };
+  store: DataStore;
+  questions: FillQuestion[];
+  state: DictationState;
+  label: string;
+}) {
+  useCollection(store, from.collection);
+  const text = textOf(store, from);
+  if (text === '') return null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: state.busy }}
+      disabled={state.busy}
+      onPress={() => void state.sort(PREFILL_FIELD, text, questions)}
+      style={[styles.button, state.busy && styles.buttonDisabled]}
+    >
+      <Text style={styles.buttonText}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/** The prefill is not one input's doing, so it tracks its progress under a name no field has. */
+const PREFILL_FIELD = '';
+
 function questionsOf(node: NodeOf<'form'>, fields: Fields): FillQuestion[] {
   return node.fields.flatMap((i): FillQuestion[] => {
     if (i.type === 'textInput') return i.fillsForm ? [] : [{ type: 'text', field: i.field, label: i.label }];
