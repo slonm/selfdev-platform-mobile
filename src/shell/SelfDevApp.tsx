@@ -121,6 +121,14 @@ export const defaultStrings = {
   groqKeyMissing: 'No Groq API key: enter it on the AI screen.',
   sortIntoQuestions: 'Sort into questions',
   sorting: 'Sorting…',
+  prefillFromRecords: 'Fill from what is written',
+  captureRecord: 'Record',
+  captureWrite: 'Write the note',
+  captureClassify: 'Read it',
+  captureClassifying: 'Reading it…',
+  captureSave: 'Save the note',
+  captureRemove: 'Delete',
+  captureSilence: 'Nothing was heard. Say it again, or write it.',
 };
 export type ShellStrings = typeof defaultStrings;
 
@@ -413,6 +421,14 @@ export function SelfDevApp({
                   keySave: strings.voiceKeySave,
                   sort: strings.sortIntoQuestions,
                   sorting: strings.sorting,
+                  prefill: strings.prefillFromRecords,
+                  record: strings.captureRecord,
+                  write: strings.captureWrite,
+                  classify: strings.captureClassify,
+                  classifying: strings.captureClassifying,
+                  save: strings.captureSave,
+                  remove: strings.captureRemove,
+                  silence: strings.captureSilence,
                 },
               }
             }
