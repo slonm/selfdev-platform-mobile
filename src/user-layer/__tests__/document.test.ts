@@ -797,6 +797,48 @@ describe('validateLayer', () => {
       ]);
     });
 
+    it('accepts a list of classes the person added, stored as one list of tags', () => {
+      const layer = withCapture();
+      layer.collections.notes.fields.tags = { type: 'text' };
+      layer.screens.capture.body[0].tagsField = 'tags';
+      layer.screens.capture.body[0].labelsFrom = { collection: 'notes', field: 'tags' };
+
+      expect(validateLayer(layer).ok).toBe(true);
+    });
+
+    it('rejects classes added by hand with nowhere to store them', () => {
+      const layer = withCapture();
+      layer.collections.notes.fields.tags = { type: 'text' };
+      layer.screens.capture.body[0].labelsFrom = { collection: 'notes', field: 'tags' };
+
+      expect(errorPaths(layer)).toEqual([['screens', 'capture', 'body', 0, 'labelsFrom']]);
+    });
+
+    it('rejects a collection of classes that does not exist', () => {
+      const layer = withCapture();
+      layer.collections.notes.fields.tags = { type: 'text' };
+      layer.screens.capture.body[0].tagsField = 'tags';
+      layer.screens.capture.body[0].labelsFrom = { collection: 'missing', field: 'tags' };
+
+      expect(errorPaths(layer)).toEqual([['screens', 'capture', 'body', 0, 'labelsFrom', 'collection']]);
+    });
+
+    it('rejects a field that is not text, having no tags to read', () => {
+      const layer = withCapture();
+      layer.collections.notes.fields.tags = { type: 'text' };
+      layer.screens.capture.body[0].tagsField = 'tags';
+      layer.screens.capture.body[0].labelsFrom = { collection: 'notes', field: 'idea' };
+
+      expect(errorPaths(layer)).toEqual([['screens', 'capture', 'body', 0, 'labelsFrom', 'field']]);
+    });
+
+    it('rejects a tags field that is not text', () => {
+      const layer = withCapture();
+      layer.screens.capture.body[0].tagsField = 'idea';
+
+      expect(errorPaths(layer)).toEqual([['screens', 'capture', 'body', 0, 'tagsField']]);
+    });
+
     it('leaves the optional fields optional', () => {
       const layer = withCapture();
       const node = layer.screens.capture.body[0];

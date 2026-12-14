@@ -225,6 +225,19 @@ const nodeSchema = z.discriminatedUnion('type', [
     whyField: z.string().optional(),
     /** Text field following the row from `raw` through `transcribed` and `classified`. */
     stateField: z.string().optional(),
+    /**
+     * Text field holding the confirmed classes as one space-separated list. A class declared here
+     * also writes its own 0/1 field; a class the person added later has only this, which is what
+     * lets one be added without changing the schema.
+     */
+    tagsField: z.string().optional(),
+    /**
+     * Where the classes the person added come from: the distinct values of one text field, which
+     * may itself be a list. Pointed at the notes' own `tagsField`, a class is added by writing it
+     * once as a hashtag and is offered as a box ever after — no screen manages them. Needs
+     * `tagsField`, since such a class has no field of its own.
+     */
+    labelsFrom: z.strictObject({ collection: z.string(), field: z.string() }).optional(),
     labels: z.array(captureLabelSchema).min(1),
     ...common,
   }),
@@ -361,7 +374,7 @@ function checkReferences(layer: UserLayer, actions: readonly string[]): Validati
         return;
       }
       if (node.type === 'capture') {
-        const text = (key: 'textField' | 'audioField' | 'whyField' | 'stateField') => {
+        const text = (key: 'textField' | 'audioField' | 'whyField' | 'stateField' | 'tagsField') => {
           const field = node[key];
           if (field === undefined) return;
           if (fieldType(node.collection, field) !== 'text') {
@@ -370,7 +383,18 @@ function checkReferences(layer: UserLayer, actions: readonly string[]): Validati
             fail([...at, key], `"${field}" already holds the words of the note`);
           }
         };
-        (['textField', 'audioField', 'whyField', 'stateField'] as const).forEach(text);
+        (['textField', 'audioField', 'whyField', 'stateField', 'tagsField'] as const).forEach(text);
+        if (node.labelsFrom) {
+          const from = node.labelsFrom;
+          const at2 = [...at, 'labelsFrom'];
+          if (node.tagsField === undefined) {
+            fail(at2, 'classes added by hand need `tagsField`, having no field of their own');
+          } else if (!Object.hasOwn(layer.collections, from.collection)) {
+            fail([...at2, 'collection'], `no collection "${from.collection}"`);
+          } else if (fieldType(from.collection, from.field) !== 'text') {
+            fail([...at2, 'field'], `"${from.field}" is not a text field of "${from.collection}"`);
+          }
+        }
         node.labels.forEach((label, l) => {
           const path = [...at, 'labels', l];
           if (fieldType(node.collection, label.field) !== 'number') {

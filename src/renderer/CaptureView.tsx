@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { DataStore, FieldValue } from '../data/store';
@@ -24,9 +24,59 @@ type Phase = 'writing' | 'classifying' | 'proposal';
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The classes as the classifier is told them, from what the layer declares. */
-function labelsOf(node: CaptureNode): ClassifyLabel[] {
-  return node.labels.map((label) => ({
+/** One array identity, so `useSyncExternalStore` does not see a new value every render. */
+const EMPTY: readonly { values: Record<string, FieldValue> }[] = [];
+
+/** A class, whether the layer declares it or the person added it. `field` is also its tag. */
+type Label = CaptureNode['labels'][number];
+
+/** Tags stored as a list in one text field, or written in a text as hashtags. */
+export const tagsOf = (value: unknown): string[] =>
+  typeof value === 'string' ? value.split('\n').map((t) => t.trim()).filter((t) => t !== '') : [];
+
+const HASHTAG = /(?:^|\s)#([^\s#]{2,40})/gu;
+
+/**
+ * The tags written into the text itself. Saying "#" aloud is not a thing, so this is the typed way
+ * to add a class: write it once and it is a class from then on, with no screen to manage them.
+ */
+export function hashtagsOf(text: string): string[] {
+  const found: string[] = [];
+  for (const match of text.matchAll(HASHTAG)) {
+    const tag = match[1]?.replace(/[.,;:!?)]+$/u, '');
+    if (tag && !found.includes(tag)) found.push(tag);
+  }
+  return found;
+}
+
+/**
+ * Every class the screen offers: the declared ones, then the ones the person has used before,
+ * read as the distinct tags of `labelsFrom`. An added class has no payload and no field of its
+ * own, and one whose name collides with a declared class is left out — two boxes storing one tag
+ * would be a lie about which was ticked.
+ */
+export function allLabels(
+  node: CaptureNode,
+  used: readonly { values: Record<string, FieldValue> }[],
+  alsoNow: readonly string[] = []
+): Label[] {
+  const from = node.labelsFrom;
+  if (!from) return node.labels;
+  const taken = new Set(node.labels.map((l) => l.field));
+  const extra: Label[] = [];
+  const add = (name: string) => {
+    if (name === '' || taken.has(name)) return;
+    taken.add(name);
+    extra.push({ field: name, label: name, about: `The note is about "${name}".` });
+  };
+  for (const record of used) for (const tag of tagsOf(record.values[from.field])) add(tag);
+  for (const tag of alsoNow) add(tag);
+  return [...node.labels, ...extra];
+}
+
+/** The classes as the classifier is told them. */
+function labelsOf(labels: Label[]): ClassifyLabel[] {
+  return labels.map((label) => ({
     tag: label.field,
     label: label.label,
     about: label.about,
@@ -43,13 +93,29 @@ function labelsOf(node: CaptureNode): ClassifyLabel[] {
   }));
 }
 
-/** What the person's ticks and the model's payload add up to, as the record's values. */
-function confirmedValues(node: CaptureNode, verdicts: LabelVerdict[], picked: Set<string>): Record<string, FieldValue> {
+/**
+ * What the person's ticks and the model's payload add up to, as the record's values. A declared
+ * class writes its own 0/1 field; every confirmed class, declared or added, goes into `tagsField`,
+ * which is what lets a class be added without changing the schema.
+ */
+export function confirmedValues(
+  node: CaptureNode,
+  labels: Label[],
+  verdicts: LabelVerdict[],
+  picked: Set<string>
+): Record<string, FieldValue> {
   const values: Record<string, FieldValue> = {};
   const reasons: string[] = [];
-  for (const label of node.labels) {
+  if (node.tagsField) {
+    values[node.tagsField] = labels
+      .filter((l) => picked.has(l.field))
+      .map((l) => l.field)
+      .join('\n');
+  }
+  for (const label of labels) {
     const on = picked.has(label.field);
-    values[label.field] = on ? 1 : 0;
+    const declared = node.labels.some((l) => l.field === label.field);
+    if (declared) values[label.field] = on ? 1 : 0;
     const verdict = verdicts.find((v) => v.tag === label.field);
     if (!on || !verdict) continue;
     if (verdict.why) reasons.push(`${label.label}: ${verdict.why}`);
@@ -127,6 +193,11 @@ function CaptureView({
   };
 
   const text = typeof values[SAID] === 'string' ? values[SAID] : '';
+  const used = useSyncExternalStore(store.subscribe, () =>
+    node.labelsFrom ? store.list(node.labelsFrom.collection) : EMPTY
+  );
+  const written = hashtagsOf(text);
+  const labels = allLabels(node, used, written);
   const current = () => store.list(node.collection).find((r) => r.id === row.current)?.values ?? {};
   const update = (changed: Record<string, FieldValue>) => {
     if (row.current) store.update(node.collection, row.current, { ...current(), ...changed });
@@ -157,15 +228,16 @@ function CaptureView({
     setPhase('classifying');
     update({ [node.textField]: said, ...(node.stateField ? { [node.stateField]: 'transcribed' } : {}) });
     try {
-      const got = await voice.input.classify(said, labelsOf(node));
+      const got = await voice.input.classify(said, labelsOf(labels));
       setVerdicts(got);
-      setPicked(new Set(got.filter((v) => v.picked && v.confidence >= SURE_ENOUGH).map((v) => v.tag)));
+      // A hashtag the person wrote is already decided; the model only proposes the rest.
+      setPicked(new Set([...hashtagsOf(said), ...got.filter((v) => v.picked && v.confidence >= SURE_ENOUGH).map((v) => v.tag)]));
       if (node.stateField) update({ [node.stateField]: 'classified' });
     } catch (e) {
       // A refused classifier must not hold the note hostage: it is saved with no classes.
       setError(message(e));
       setVerdicts([]);
-      setPicked(new Set());
+      setPicked(new Set(hashtagsOf(said)));
     }
     setPhase('proposal');
   };
@@ -212,7 +284,7 @@ function CaptureView({
   };
 
   const save = () => {
-    update({ ...confirmedValues(node, verdicts, picked), ...(node.stateField ? { [node.stateField]: 'confirmed' } : {}) });
+    update({ ...confirmedValues(node, labels, verdicts, picked), ...(node.stateField ? { [node.stateField]: 'confirmed' } : {}) });
     const next = opensAfter(node, picked);
     clear();
     // No question first: the tick is the answer, and unticking is how the person says no.
@@ -254,7 +326,7 @@ function CaptureView({
       {phase === 'proposal' && (
         <View style={styles.proposal}>
           <Text style={styles.said}>{text}</Text>
-          {node.labels.map((label) => {
+          {labels.map((label) => {
             const verdict = verdicts.find((v) => v.tag === label.field);
             const on = picked.has(label.field);
             return (

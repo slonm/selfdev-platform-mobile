@@ -4,6 +4,7 @@ import { createMemoryStore } from '../../data/memory-store';
 import type { UserLayer } from '../../user-layer/document';
 import type { ClassifyLabel, LabelVerdict } from '../../voice/classify';
 import type { VoiceInput } from '../../voice/voice';
+import { allLabels, hashtagsOf, tagsOf } from '../CaptureView';
 import { LayerView } from '../LayerView';
 
 const layer: UserLayer = {
@@ -133,6 +134,56 @@ async function setup(voice?: VoiceInput) {
 const record = () => screen.getByRole('button', { name: 'Dictate: Write it' });
 const stopIt = () => screen.getByRole('button', { name: 'Stop: Write it' });
 const box = (name: string) => screen.getByRole('checkbox', { name });
+
+describe('tags written into the note itself', () => {
+  it('reads a hashtag as a class', () => {
+    expect(hashtagsOf('поговорил с врачом #терапевт')).toEqual(['терапевт']);
+  });
+
+  it('reads several, without repeating one', () => {
+    expect(hashtagsOf('#терапевт и ещё #книга, снова #терапевт')).toEqual(['терапевт', 'книга']);
+  });
+
+  it('leaves the punctuation after a tag out of it', () => {
+    expect(hashtagsOf('сказал #терапевт.')).toEqual(['терапевт']);
+  });
+
+  it('is nothing when the text has none', () => {
+    expect(hashtagsOf('просто мысль')).toEqual([]);
+  });
+
+  it('ignores a lone hash and a number sign inside a word', () => {
+    expect(hashtagsOf('дом # 5 и c#')).toEqual([]);
+  });
+
+  it('splits a stored list of tags, which may hold spaces', () => {
+    expect(tagsOf('терапевт\nзаметки для врача')).toEqual(['терапевт', 'заметки для врача']);
+  });
+});
+
+describe('the classes a person has added', () => {
+  const node = { ...(layer.screens.say!.body[0] as any), tagsField: 'tags', labelsFrom: { collection: 'notes', field: 'tags' } };
+
+  it('are the distinct tags used before, after the declared ones', () => {
+    const used = [{ values: { tags: 'терапевт' } }, { values: { tags: 'терапевт\nкнига' } }];
+
+    expect(allLabels(node, used).map((l) => l.field)).toEqual(['idea', 'forces', 'терапевт', 'книга']);
+  });
+
+  it('include one written in the note being read, before it has ever been saved', () => {
+    expect(allLabels(node, [], ['терапевт']).map((l) => l.field)).toContain('терапевт');
+  });
+
+  it('never shadow a declared class', () => {
+    const used = [{ values: { tags: 'idea' } }];
+
+    expect(allLabels(node, used).map((l) => l.field)).toEqual(['idea', 'forces']);
+  });
+
+  it('are none at all when the layer does not say where to read them', () => {
+    expect(allLabels(layer.screens.say!.body[0] as any, [{ values: { tags: 'терапевт' } }])).toHaveLength(2);
+  });
+});
 
 describe('capturing one note', () => {
   it('writes the note as soon as recording stops, before anything is read', async () => {
