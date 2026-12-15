@@ -191,3 +191,27 @@ describe('a form filled from the whole day', () => {
     expect(screen.queryByRole('button', { name: 'Fill from the day' })).toBeNull();
   });
 });
+
+describe('the same words held by two sources', () => {
+  const bothHold: UserLayer = JSON.parse(JSON.stringify(layer));
+  (bothHold.collections as any).pulledNotes = { fields: { text: { type: 'text' } } };
+  (bothHold.screens.evening!.body[0] as any).prefillFrom = [
+    { collection: 'todaysNotes', fields: ['text'], today: true },
+    { collection: 'pulledNotes', fields: ['text'], today: true },
+  ];
+
+  it('sends one line, not two: a note written here comes back from the shared table as well', async () => {
+    const { voice, asked } = fakeVoice();
+    const store = createMemoryStore(() => Date.now());
+    store.add('todaysNotes', { text: 'шёл пешком два часа' });
+    store.add('pulledNotes', { text: 'шёл пешком два часа' });
+    store.add('pulledNotes', { text: 'записал с ноутбука' });
+    const user = userEvent.setup();
+    await render(<LayerView layer={bothHold} store={store} voice={{ input: voice, labels }} />);
+
+    await user.press(prefill());
+
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]!.text).toBe('шёл пешком два часа\nзаписал с ноутбука');
+  });
+});

@@ -470,10 +470,9 @@ function textOfOne(store: DataStore, from: PrefillSource, now: number): string {
  * different collections — asking for them one at a time would be asking twice.
  */
 function textOf(store: DataStore, from: readonly PrefillSource[], now: number): string {
-  return from
-    .map((source) => textOfOne(store, source, now))
-    .filter((text) => text !== '')
-    .join('\n');
+  const lines = from.flatMap((source) => textOfOne(store, source, now).split('\n'));
+  // A note written here is also pulled back from a shared table, and saying it twice weighs it twice.
+  return [...new Set(lines)].filter((line) => line !== '').join('\n');
 }
 
 /**
