@@ -434,9 +434,24 @@ function FormView({ node, store, fields, run, slider, voice, recorder }: FormPro
  * What a form asks besides the input that answers it whole, as the model is told it. A scale without
  * step words takes its field's value words when they name every step (a yes/no flag).
  */
-/** The words another collection already holds, as one text: what a prefill is sorted from. */
-function textOf(store: DataStore, from: { collection: string; fields: string[]; limit?: number }): string {
-  const records = store.list(from.collection);
+type PrefillSource = { collection: string; fields: string[]; limit?: number; today?: boolean };
+
+/** Whether a record was written on the same local day as `now`. */
+const onDay = (at: number, now: number) => new Date(at).toDateString() === new Date(now).toDateString();
+
+// A moment that stays the same all day. `useSyncExternalStore` compares snapshots, so reading the
+// clock straight would make every snapshot differ and loop the render.
+let dayMark = 0;
+function stableDay(): number {
+  const at = Date.now();
+  if (!onDay(dayMark, at)) dayMark = at;
+  return dayMark;
+}
+
+/** The words one source holds, as one text. */
+function textOfOne(store: DataStore, from: PrefillSource, now: number): string {
+  const all = store.list(from.collection);
+  const records = from.today ? all.filter((r) => onDay(r.createdAt, now)) : all;
   // `list` is oldest first, and a limit means the newest ones: "what I just said", not "what I said first".
   return (from.limit === undefined ? records : records.slice(-from.limit))
     .map((record) =>
@@ -446,6 +461,18 @@ function textOf(store: DataStore, from: { collection: string; fields: string[]; 
         .join(' ')
     )
     .filter((line) => line !== '')
+    .join('\n');
+}
+
+/**
+ * Everything the sources hold, as one text: what a prefill is sorted from. Several sources, because
+ * an evening form is filled from the whole day, and the check-ins and the notes of that day are
+ * different collections — asking for them one at a time would be asking twice.
+ */
+function textOf(store: DataStore, from: readonly PrefillSource[], now: number): string {
+  return from
+    .map((source) => textOfOne(store, source, now))
+    .filter((text) => text !== '')
     .join('\n');
 }
 
@@ -461,14 +488,19 @@ function PrefillButton({
   state,
   label,
 }: {
-  from: { collection: string; fields: string[]; limit?: number };
+  from: readonly PrefillSource[];
   store: DataStore;
   questions: FillQuestion[];
   state: DictationState;
   label: string;
 }) {
-  useCollection(store, from.collection);
-  const text = textOf(store, from);
+  // Any source changing redraws the button: it appears as soon as one of them holds something.
+  // The day goes through the same snapshot, so the clock is read where a store value is read.
+  const snapshot = useSyncExternalStore(store.subscribe, () =>
+    [stableDay(), ...from.map((f) => store.list(f.collection).length)].join('|')
+  );
+  const today = Number(snapshot.split('|')[0]);
+  const text = textOf(store, from, today);
   if (text === '') return null;
   return (
     <Pressable

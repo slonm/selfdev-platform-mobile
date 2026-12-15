@@ -602,7 +602,7 @@ describe('validateLayer', () => {
     function withPrefill(): any {
       const layer = sampleLayer();
       layer.collections.notes = { fields: { text: { type: 'text' }, said: { type: 'text' } } };
-      layer.screens.today.body[1].prefillFrom = { collection: 'notes', fields: ['text', 'said'] };
+      layer.screens.today.body[1].prefillFrom = [{ collection: 'notes', fields: ['text', 'said'] }];
       return layer;
     }
 
@@ -612,52 +612,73 @@ describe('validateLayer', () => {
 
     it('rejects a collection that does not exist', () => {
       const layer = withPrefill();
-      layer.screens.today.body[1].prefillFrom.collection = 'missing';
+      layer.screens.today.body[1].prefillFrom[0].collection = 'missing';
 
-      expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'prefillFrom', 'collection']]);
+      expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'prefillFrom', 0, 'collection']]);
     });
 
     it('rejects a field the collection does not have', () => {
       const layer = withPrefill();
-      layer.screens.today.body[1].prefillFrom.fields = ['text', 'nowhere'];
+      layer.screens.today.body[1].prefillFrom[0].fields = ['text', 'nowhere'];
 
-      expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'prefillFrom', 'fields', 1]]);
+      expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'prefillFrom', 0, 'fields', 1]]);
     });
 
     it('rejects reading a number field, which has no words to sort', () => {
       const layer = withPrefill();
       layer.collections.notes.fields.score = { type: 'number' };
-      layer.screens.today.body[1].prefillFrom.fields = ['score'];
+      layer.screens.today.body[1].prefillFrom[0].fields = ['score'];
 
-      expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'prefillFrom', 'fields', 0]]);
+      expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'prefillFrom', 0, 'fields', 0]]);
     });
 
     it('rejects a form filling itself from its own collection, which would echo what is there', () => {
       const layer = withPrefill();
-      layer.screens.today.body[1].prefillFrom = { collection: 'diary', fields: ['note'] };
+      layer.screens.today.body[1].prefillFrom = [{ collection: 'diary', fields: ['note'] }];
 
-      expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'prefillFrom', 'collection']]);
+      expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'prefillFrom', 0, 'collection']]);
+    });
+
+    it('takes several sources, so an evening form reads the whole day', () => {
+      const layer = withPrefill();
+      layer.collections.checkins = { fields: { story: { type: 'text' } } };
+      layer.screens.today.body[1].prefillFrom = [
+        { collection: 'checkins', fields: ['story'], today: true },
+        { collection: 'notes', fields: ['text'], today: true },
+      ];
+
+      expect(validateLayer(layer).ok).toBe(true);
+    });
+
+    it('names the source that is wrong, not just the form', () => {
+      const layer = withPrefill();
+      layer.screens.today.body[1].prefillFrom = [
+        { collection: 'notes', fields: ['text'] },
+        { collection: 'missing', fields: ['text'] },
+      ];
+
+      expect(errorPaths(layer)).toEqual([['screens', 'today', 'body', 1, 'prefillFrom', 1, 'collection']]);
     });
 
     it('accepts a limit on how many records are read', () => {
       const layer = withPrefill();
-      layer.screens.today.body[1].prefillFrom.limit = 3;
+      layer.screens.today.body[1].prefillFrom[0].limit = 3;
 
       expect(validateLayer(layer).ok).toBe(true);
     });
 
     it('rejects a limit of none, which would read nothing', () => {
       const layer = withPrefill();
-      layer.screens.today.body[1].prefillFrom.limit = 0;
+      layer.screens.today.body[1].prefillFrom[0].limit = 0;
 
-      expect(errorPaths(layer)).toContainEqual(['screens', 'today', 'body', 1, 'prefillFrom', 'limit']);
+      expect(errorPaths(layer)).toContainEqual(['screens', 'today', 'body', 1, 'prefillFrom', 0, 'limit']);
     });
 
     it('needs at least one field, because an empty list would fill nothing', () => {
       const layer = withPrefill();
-      layer.screens.today.body[1].prefillFrom.fields = [];
+      layer.screens.today.body[1].prefillFrom[0].fields = [];
 
-      expect(errorPaths(layer)).toContainEqual(['screens', 'today', 'body', 1, 'prefillFrom', 'fields']);
+      expect(errorPaths(layer)).toContainEqual(['screens', 'today', 'body', 1, 'prefillFrom', 0, 'fields']);
     });
   });
 

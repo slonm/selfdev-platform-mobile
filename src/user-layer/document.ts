@@ -175,12 +175,17 @@ const nodeSchema = z.discriminatedUnion('type', [
      * evening questionnaire uses it to start from the day's notes instead of asking for them twice.
      */
     prefillFrom: z
-      .strictObject({
-        collection: z.string(),
-        fields: z.array(z.string()).min(1),
-        /** Reads only this many newest records; without it, all of them. */
-        limit: z.int().positive().optional(),
-      })
+      .array(
+        z.strictObject({
+          collection: z.string(),
+          fields: z.array(z.string()).min(1),
+          /** Reads only this many newest records; without it, all of them. */
+          limit: z.int().positive().optional(),
+          /** Reads only records of the current local day: what was written since this morning. */
+          today: z.boolean().optional(),
+        })
+      )
+      .min(1)
       .optional(),
     /** An app action run right after the record is saved, so one button answers and acts. */
     action: z.string().optional(),
@@ -414,19 +419,20 @@ function checkReferences(layer: UserLayer, actions: readonly string[]): Validati
         return;
       }
       if (node.type === 'form' && node.prefillFrom !== undefined) {
-        const from = node.prefillFrom;
-        const at2 = [...at, 'prefillFrom'];
-        if (!Object.hasOwn(layer.collections, from.collection)) {
-          fail([...at2, 'collection'], `no collection "${from.collection}"`);
-        } else if (from.collection === node.collection) {
-          fail([...at2, 'collection'], `"${from.collection}" is what this form writes, so it cannot fill it`);
-        } else {
-          from.fields.forEach((field, f) => {
-            if (fieldType(from.collection, field) !== 'text') {
-              fail([...at2, 'fields', f], `"${field}" is not a text field of "${from.collection}"`);
-            }
-          });
-        }
+        node.prefillFrom.forEach((from, s) => {
+          const at2 = [...at, 'prefillFrom', s];
+          if (!Object.hasOwn(layer.collections, from.collection)) {
+            fail([...at2, 'collection'], `no collection "${from.collection}"`);
+          } else if (from.collection === node.collection) {
+            fail([...at2, 'collection'], `"${from.collection}" is what this form writes, so it cannot fill it`);
+          } else {
+            from.fields.forEach((field, f) => {
+              if (fieldType(from.collection, field) !== 'text') {
+                fail([...at2, 'fields', f], `"${field}" is not a text field of "${from.collection}"`);
+              }
+            });
+          }
+        });
       }
       if (node.type === 'form') {
         if (!node.saveOnChange && node.submitLabel === undefined) {

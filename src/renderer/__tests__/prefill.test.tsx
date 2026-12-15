@@ -20,7 +20,7 @@ const layer: UserLayer = {
           type: 'form',
           collection: 'evening',
           submitLabel: 'Save',
-          prefillFrom: { collection: 'todaysNotes', fields: ['text', 'said'] },
+          prefillFrom: [{ collection: 'todaysNotes', fields: ['text', 'said'] }],
           fields: [
             { type: 'scale', field: 'body', label: 'Body', min: 0, max: 4 },
             { type: 'textInput', field: 'note', label: 'Note', multiline: true },
@@ -106,7 +106,7 @@ describe('a form filling itself from what is already written', () => {
 
   it('reads only the newest records when a limit is given, which is "what I just said"', async () => {
     const layered = JSON.parse(JSON.stringify(layer));
-    layered.screens.evening.body[0].prefillFrom.limit = 1;
+    layered.screens.evening.body[0].prefillFrom[0].limit = 1;
     const { voice, asked } = fakeVoice();
     const store = createMemoryStore(() => 1000);
     store.add('todaysNotes', { text: 'сказанное раньше' });
@@ -130,6 +130,63 @@ describe('a form filling itself from what is already written', () => {
   it('ignores a record whose fields are all empty', async () => {
     const { voice } = fakeVoice();
     await setup([{ text: '  ' }], voice);
+
+    expect(screen.queryByRole('button', { name: 'Fill from the day' })).toBeNull();
+  });
+});
+
+describe('a form filled from the whole day', () => {
+  const twoSources: UserLayer = JSON.parse(JSON.stringify(layer));
+  (twoSources.collections as any).checkins = { fields: { story: { type: 'text' } } };
+  (twoSources.screens.evening!.body[0] as any).prefillFrom = [
+    { collection: 'checkins', fields: ['story'], today: true },
+    { collection: 'todaysNotes', fields: ['text'], today: true },
+  ];
+
+  it('joins what every source holds', async () => {
+    const { voice, asked } = fakeVoice();
+    const store = createMemoryStore(() => Date.now());
+    store.add('checkins', { story: 'днём было бодро' });
+    store.add('todaysNotes', { text: 'сказал заметку' });
+    const user = userEvent.setup();
+    await render(<LayerView layer={twoSources} store={store} voice={{ input: voice, labels }} />);
+
+    await user.press(prefill());
+
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]!.text).toContain('днём было бодро');
+    expect(asked[0]!.text).toContain('сказал заметку');
+  });
+
+  it('offers the button when only one source holds anything', async () => {
+    const { voice } = fakeVoice();
+    const store = createMemoryStore(() => Date.now());
+    store.add('checkins', { story: 'днём было бодро' });
+    await render(<LayerView layer={twoSources} store={store} voice={{ input: voice, labels }} />);
+
+    expect(prefill()).toBeOnTheScreen();
+  });
+
+  it('leaves out what was written on another day', async () => {
+    const { voice, asked } = fakeVoice();
+    const yesterday = Date.now() - 36 * 60 * 60 * 1000;
+    const store = createMemoryStore(() => Date.now());
+    store.add('checkins', { story: 'вчерашнее' }, yesterday);
+    store.add('checkins', { story: 'сегодняшнее' });
+    const user = userEvent.setup();
+    await render(<LayerView layer={twoSources} store={store} voice={{ input: voice, labels }} />);
+
+    await user.press(prefill());
+
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]!.text).toBe('сегодняшнее');
+  });
+
+  it('does not offer the button when today holds nothing, however much yesterday did', async () => {
+    const { voice } = fakeVoice();
+    const store = createMemoryStore(() => Date.now());
+    store.add('checkins', { story: 'вчерашнее' }, Date.now() - 36 * 60 * 60 * 1000);
+    await render(<LayerView layer={twoSources} store={store} voice={{ input: voice, labels }} />);
 
     expect(screen.queryByRole('button', { name: 'Fill from the day' })).toBeNull();
   });
