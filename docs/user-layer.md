@@ -95,6 +95,12 @@ record of collection `newer` is newer than every record of `than` (or `than` is 
 appears when an app action records something (e.g. a deviation) and disappears once its form is
 saved into `than`.
 
+Two other shapes answer "is this done or overdue": `showIf: { collection, freshFor }` shows the node
+while the newest record of `collection` is at most that many hours old, and
+`showIf: { collection, dueAfter }` shows it once that record is older than that, or when the
+collection is empty. One green line and one red line on the same screen are the two of them with the
+same hours. The age is read when the screen is drawn.
+
 While an action runs (an `action` node, or a `form` with `action`), a spinner and the shell's
 `running` string stand under its button; then its message or error replaces them. The outcome is
 kept per node for as long as the layer is shown, so switching tabs mid-run does not lose it.

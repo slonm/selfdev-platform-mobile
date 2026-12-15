@@ -443,6 +443,51 @@ describe('LayerView', () => {
 
       expect(screen.queryByText('What happened?')).toBeNull();
     });
+
+    function marked(when: object, value: string): UserLayer {
+      return {
+        ...sampleLayer,
+        screens: { ...sampleLayer.screens, about: { title: 'About', body: [{ type: 'text', value, showIf: when }] } },
+      } as UserLayer;
+    }
+
+    it('shows what is marked freshFor while the newest record is younger than that', async () => {
+      const store = createMemoryStore(() => Date.now() - 2 * 3_600_000);
+      store.add('diary', { mood: 1 });
+
+      await show(marked({ collection: 'diary', freshFor: 24 }, 'Done'), store);
+
+      expect(screen.getByText('Done')).toBeOnTheScreen();
+    });
+
+    it('hides what is marked freshFor once the newest record is older, and when there is none at all', async () => {
+      const old = createMemoryStore(() => Date.now() - 30 * 3_600_000);
+      old.add('diary', { mood: 1 });
+      await show(marked({ collection: 'diary', freshFor: 24 }, 'Done'), old);
+      expect(screen.queryByText('Done')).toBeNull();
+
+      await show(marked({ collection: 'diary', freshFor: 24 }, 'Done'), createMemoryStore(() => Date.now()));
+      expect(screen.queryByText('Done')).toBeNull();
+    });
+
+    it('shows what is marked dueAfter once the newest record is older than that, and while there is none at all', async () => {
+      const old = createMemoryStore(() => Date.now() - 30 * 3_600_000);
+      old.add('diary', { mood: 1 });
+      await show(marked({ collection: 'diary', dueAfter: 24 }, 'Overdue'), old);
+      expect(screen.getByText('Overdue')).toBeOnTheScreen();
+
+      await show(marked({ collection: 'diary', dueAfter: 24 }, 'Overdue'), createMemoryStore(() => Date.now()));
+      expect(screen.getByText('Overdue')).toBeOnTheScreen();
+    });
+
+    it('hides what is marked dueAfter while the newest record is younger than that', async () => {
+      const store = createMemoryStore(() => Date.now() - 2 * 3_600_000);
+      store.add('diary', { mood: 1 });
+
+      await show(marked({ collection: 'diary', dueAfter: 24 }, 'Overdue'), store);
+
+      expect(screen.queryByText('Overdue')).toBeNull();
+    });
   });
 
   it('plots one point per record for each chart series', async () => {

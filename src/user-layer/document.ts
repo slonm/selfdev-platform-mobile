@@ -142,15 +142,24 @@ const captureLabelSchema = z.strictObject({
 });
 
 /**
- * Shows a node only while the newest record of `newer` is newer than every record of `than` (or `than`
- * is empty), and, with `withinHours`, no older than that: a prompt that appears when something
- * happened and goes away once it is answered.
+ * When a node is shown, in one of three ways. `newer`/`than`: while the newest record of `newer` is
+ * newer than every record of `than` (or `than` is empty), and, with `withinHours`, no older than
+ * that — a prompt that appears when something happened and goes away once it is answered.
+ * `freshFor` and `dueAfter`: while the newest record of `collection` is younger, or older, than that
+ * many hours — the two sides of "done recently" and "overdue", with no record counting as overdue.
+ * The age is read when the screen is drawn, so it is as current as the screen is.
  */
-const showIfSchema = z.strictObject({
-  newer: z.string(),
-  than: z.string(),
-  withinHours: z.number().positive().optional(),
-});
+const showIfSchema = z.union([
+  z.strictObject({
+    newer: z.string(),
+    than: z.string(),
+    withinHours: z.number().positive().optional(),
+  }),
+  /** Shown while the newest record of `collection` is no older than `freshFor` hours. */
+  z.strictObject({ collection: z.string(), freshFor: z.number().positive() }),
+  /** Shown once the newest record of `collection` is older than `dueAfter` hours, or there is none. */
+  z.strictObject({ collection: z.string(), dueAfter: z.number().positive() }),
+]);
 
 /** Properties every node may have. */
 const common = { showIf: showIfSchema.optional() };
@@ -351,9 +360,9 @@ function checkReferences(layer: UserLayer, actions: readonly string[]): Validati
   for (const [screenId, screen] of Object.entries(layer.screens)) {
     screen.body.forEach((node, n) => {
       const at = ['screens', screenId, 'body', n];
-      for (const key of ['newer', 'than'] as const) {
-        const c = node.showIf?.[key];
-        if (c !== undefined && !Object.hasOwn(layer.collections, c)) fail([...at, 'showIf', key], `no collection "${c}"`);
+      for (const key of ['newer', 'than', 'collection'] as const) {
+        const c = node.showIf !== undefined && key in node.showIf ? (node.showIf as Record<string, unknown>)[key] : undefined;
+        if (typeof c === 'string' && !Object.hasOwn(layer.collections, c)) fail([...at, 'showIf', key], `no collection "${c}"`);
       }
       if (node.type === 'action') {
         if (!actions.includes(node.action)) fail([...at, 'action'], `the app has no action "${node.action}"`);

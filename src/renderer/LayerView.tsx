@@ -286,15 +286,21 @@ function ActionButton({ node, run }: { node: NodeOf<'action'>; run: Run }) {
 
 /** Renders `children` only while the condition of a node's `showIf` holds; follows the store live. */
 function ShownIf({ when, store, children }: { when: NonNullable<Node['showIf']>; store: DataStore; children: ReactNode }) {
-  const newest = useCollection(store, when.newer).at(-1);
-  const answered = useCollection(store, when.than).at(-1);
+  const asked = 'collection' in when ? when.collection : when.newer;
+  const newest = useCollection(store, asked).at(-1);
+  const answered = useCollection(store, 'than' in when ? when.than : asked).at(-1);
   // Read once per mount: hours-long windows do not need a ticking clock, and screens remount on tab switches.
   const [mountedAt] = useState(() => Date.now());
-  if (!newest) return null;
-  if (when.withinHours !== undefined && mountedAt - newest.createdAt > when.withinHours * 3_600_000) return null;
-  if (answered && answered.createdAt >= newest.createdAt) return null;
+  const age = newest === undefined ? undefined : mountedAt - newest.createdAt;
+  if ('dueAfter' in when) return age === undefined || age > when.dueAfter * HOUR ? <>{children}</> : null;
+  if ('freshFor' in when) return age !== undefined && age <= when.freshFor * HOUR ? <>{children}</> : null;
+  if (age === undefined) return null;
+  if (when.withinHours !== undefined && age > when.withinHours * HOUR) return null;
+  if (answered && newest && answered.createdAt >= newest.createdAt) return null;
   return <>{children}</>;
 }
+
+const HOUR = 3_600_000;
 
 /** Start/stop timer: shows m:ss while running and saves the whole seconds as a record on stop. */
 function StopwatchView({ node, store }: { node: NodeOf<'stopwatch'>; store: DataStore }) {
