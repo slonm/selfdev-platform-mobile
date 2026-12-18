@@ -63,6 +63,8 @@ export type VoiceLabels = {
   write?: string;
   /** Button that classifies what is written, when nothing was dictated. */
   classify?: string;
+  /** Heading over the tags used before, each of which writes itself into the note when pressed. */
+  knownTags?: string;
   /** Button that throws the note away, e.g. one Whisper wrote over silence. */
   remove?: string;
   /** Said when the recording held no speech, which Whisper answers with a stock line anyway. */

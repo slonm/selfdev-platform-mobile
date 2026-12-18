@@ -434,3 +434,138 @@ describe('capturing one note', () => {
     expect(screen.queryByRole('button', { name: 'Dictate: Write it' })).toBeNull();
   });
 });
+
+describe('a class added by writing it', () => {
+  const tagged: UserLayer = JSON.parse(JSON.stringify(layer));
+  tagged.collections.notes!.fields.tags = { type: 'text' };
+  Object.assign(tagged.screens.say!.body[0]!, { tagsField: 'tags', labelsFrom: { collection: 'notes', field: 'tags' } });
+
+  async function setupTagged(voice: VoiceInput) {
+    const store = createMemoryStore(() => 1000);
+    const user = userEvent.setup();
+    await render(<LayerView layer={tagged} store={store} voice={{ input: voice, labels }} />);
+    return { store, user };
+  }
+
+  it('is offered as a box on the next note', async () => {
+    const { voice } = fakeVoice({ verdicts: [] });
+    const { store, user } = await setupTagged(voice);
+
+    await user.type(screen.getByLabelText('Write it'), 'говорил с врачом #терапевт');
+    await user.press(screen.getByRole('button', { name: 'Read it' }));
+    await waitFor(() => expect(box('терапевт')).toBeOnTheScreen());
+    await user.press(screen.getByRole('button', { name: 'Save note' }));
+    await waitFor(() => expect(store.list('notes')[0]!.values.state).toBe('confirmed'));
+
+    await user.type(screen.getByLabelText('Write it'), 'ещё одна мысль');
+    await user.press(screen.getByRole('button', { name: 'Read it' }));
+
+    await waitFor(() => expect(box('терапевт')).toBeOnTheScreen());
+    expect(store.list('notes')[0]!.values.tags).toBe('терапевт');
+  });
+
+  async function saveTagged(user: ReturnType<typeof userEvent.setup>, store: ReturnType<typeof createMemoryStore>) {
+    await user.type(screen.getByLabelText('Write it'), 'говорил с врачом #терапевт');
+    await user.press(screen.getByRole('button', { name: 'Read it' }));
+    await waitFor(() => expect(box('терапевт')).toBeOnTheScreen());
+    await user.press(screen.getByRole('button', { name: 'Save note' }));
+    await waitFor(() => expect(store.list('notes')[0]!.values.state).toBe('confirmed'));
+  }
+
+  it('is shown among the known tags while the next note is still being written', async () => {
+    const { voice } = fakeVoice({ verdicts: [] });
+    const { store, user } = await setupTagged(voice);
+
+    await saveTagged(user, store);
+
+    expect(screen.getByRole('button', { name: '#терапевт' })).toBeOnTheScreen();
+  });
+
+  it('is written into the note by pressing it', async () => {
+    const { voice } = fakeVoice({ verdicts: [] });
+    const { store, user } = await setupTagged(voice);
+    await saveTagged(user, store);
+
+    await user.type(screen.getByLabelText('Write it'), 'снова к врачу');
+    await user.press(screen.getByRole('button', { name: '#терапевт' }));
+
+    expect(screen.getByLabelText('Write it').props.value).toBe('снова к врачу #терапевт');
+  });
+
+  it('can be written into a dictated note before it is saved, and is ticked at once', async () => {
+    const { voice } = fakeVoice({ verdicts: [] });
+    const { store, user } = await setupTagged(voice);
+
+    await user.press(record());
+    await user.press(stopIt());
+    await waitFor(() => expect(box('Forces')).toBeOnTheScreen());
+    await user.type(screen.getByLabelText('Write it'), ' #терапевт');
+
+    expect(screen.queryByRole('checkbox', { name: 'терапевт', checked: true })).not.toBeNull();
+    await user.press(screen.getByRole('button', { name: 'Save note' }));
+    await waitFor(() => expect(store.list('notes')[0]!.values.state).toBe('confirmed'));
+    expect(store.list('notes')[0]!.values).toMatchObject({ text: 'прогулка дала сил #терапевт', tags: 'терапевт' });
+  });
+
+  it('is unticked again when its hashtag is erased from the words', async () => {
+    const { voice } = fakeVoice({ verdicts: [] });
+    const { store, user } = await setupTagged(voice);
+    await saveTagged(user, store);
+
+    await user.type(screen.getByLabelText('Write it'), 'мысль #терапевт');
+    await user.press(screen.getByRole('button', { name: 'Read it' }));
+    await waitFor(() => expect(box('терапевт')).toBeOnTheScreen());
+    await user.clear(screen.getByLabelText('Write it'));
+    await user.type(screen.getByLabelText('Write it'), 'мысль');
+
+    expect(screen.queryByRole('checkbox', { name: 'терапевт', checked: false })).not.toBeNull();
+  });
+
+  it('stays unticked once the person unticked it, whatever else they correct', async () => {
+    const { voice } = fakeVoice({ verdicts: [] });
+    const { user } = await setupTagged(voice);
+
+    await user.type(screen.getByLabelText('Write it'), 'мысль #терапевт');
+    await user.press(screen.getByRole('button', { name: 'Read it' }));
+    await waitFor(() => expect(box('терапевт')).toBeOnTheScreen());
+    await user.press(box('терапевт'));
+    await user.type(screen.getByLabelText('Write it'), '!');
+
+    expect(screen.queryByRole('checkbox', { name: 'терапевт', checked: false })).not.toBeNull();
+  });
+
+  it('does not take away a class the model ticked when a hashtag typed over it grows longer', async () => {
+    const { voice } = fakeVoice({ verdicts: [verdict('idea', true)] });
+    const { user } = await setupTagged(voice);
+
+    await user.type(screen.getByLabelText('Write it'), 'мысль');
+    await user.press(screen.getByRole('button', { name: 'Read it' }));
+    await waitFor(() => expect(box('Idea')).toBeOnTheScreen());
+    await user.type(screen.getByLabelText('Write it'), ' #ideas');
+
+    expect(screen.queryByRole('checkbox', { name: 'Idea', checked: true })).not.toBeNull();
+  });
+
+  it('cannot be saved with the words erased', async () => {
+    const { voice } = fakeVoice({ verdicts: [] });
+    const { user } = await setupTagged(voice);
+
+    await user.type(screen.getByLabelText('Write it'), 'мысль');
+    await user.press(screen.getByRole('button', { name: 'Read it' }));
+    await waitFor(() => expect(box('Forces')).toBeOnTheScreen());
+    await user.clear(screen.getByLabelText('Write it'));
+
+    expect(screen.queryByRole('button', { name: 'Save note' })).toBeNull();
+  });
+
+  it('finishes a hash the person already began', async () => {
+    const { voice } = fakeVoice({ verdicts: [] });
+    const { store, user } = await setupTagged(voice);
+    await saveTagged(user, store);
+
+    await user.type(screen.getByLabelText('Write it'), 'снова #');
+    await user.press(screen.getByRole('button', { name: '#терапевт' }));
+
+    expect(screen.getByLabelText('Write it').props.value).toBe('снова #терапевт');
+  });
+});

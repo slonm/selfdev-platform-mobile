@@ -185,6 +185,8 @@ function CaptureView({
   const row = useRef<string | null>(null);
   const [hasRow, setHasRow] = useState(false);
   const waiting = useRef(false);
+  // The ticks a hashtag in the words made, which erasing that hashtag may take back.
+  const byHash = useRef<Set<string>>(new Set());
   // `kept` runs inside the hook below and must not name it before it exists.
   const markSaved = useRef<() => void>(() => {});
   const keepRow = (id: string | null) => {
@@ -198,6 +200,36 @@ function CaptureView({
   );
   const written = hashtagsOf(text);
   const labels = allLabels(node, used, written);
+  const known = allLabels(node, used).filter((l) => !node.labels.some((d) => d.field === l.field));
+
+  const writeTag = (tag: string) => {
+    if (written.includes(tag)) return;
+    setValues((v) => {
+      const now = typeof v[SAID] === 'string' ? v[SAID] : '';
+      const join = now === '' || /(^|\s)#$/u.test(now) ? '' : /\s$/u.test(now) ? '#' : ' #';
+      return { ...v, [SAID]: `${now}${join}${tag}` };
+    });
+  };
+
+  /**
+   * Words corrected on the proposal: a hashtag just written is ticked, and erasing it unticks only
+   * what the hashtag itself ticked, so a class the model or the person chose survives the typing.
+   */
+  const edit = (next: string) => {
+    const before = hashtagsOf(text);
+    const after = hashtagsOf(next);
+    const changed = new Set(picked);
+    for (const tag of before) {
+      if (!after.includes(tag) && byHash.current.delete(tag)) changed.delete(tag);
+    }
+    for (const tag of after) {
+      if (before.includes(tag) || changed.has(tag)) continue;
+      changed.add(tag);
+      byHash.current.add(tag);
+    }
+    setPicked(changed);
+    setValues((v) => ({ ...v, [SAID]: next }));
+  };
   const current = () => store.list(node.collection).find((r) => r.id === row.current)?.values ?? {};
   const update = (changed: Record<string, FieldValue>) => {
     if (row.current) store.update(node.collection, row.current, { ...current(), ...changed });
@@ -231,12 +263,15 @@ function CaptureView({
       const got = await voice.input.classify(said, labelsOf(labels));
       setVerdicts(got);
       // A hashtag the person wrote is already decided; the model only proposes the rest.
-      setPicked(new Set([...hashtagsOf(said), ...got.filter((v) => v.picked && v.confidence >= SURE_ENOUGH).map((v) => v.tag)]));
+      const sure = got.filter((v) => v.picked && v.confidence >= SURE_ENOUGH).map((v) => v.tag);
+      byHash.current = new Set(hashtagsOf(said).filter((tag) => !sure.includes(tag)));
+      setPicked(new Set([...hashtagsOf(said), ...sure]));
       if (node.stateField) update({ [node.stateField]: 'classified' });
     } catch (e) {
       // A refused classifier must not hold the note hostage: it is saved with no classes.
       setError(message(e));
       setVerdicts([]);
+      byHash.current = new Set(hashtagsOf(said));
       setPicked(new Set(hashtagsOf(said)));
     }
     setPhase('proposal');
@@ -273,6 +308,7 @@ function CaptureView({
     setValues({});
     setVerdicts([]);
     setPicked(new Set());
+    byHash.current = new Set();
     setError('');
     setPhase('writing');
     dictation.reset();
@@ -284,7 +320,11 @@ function CaptureView({
   };
 
   const save = () => {
-    update({ ...confirmedValues(node, labels, verdicts, picked), ...(node.stateField ? { [node.stateField]: 'confirmed' } : {}) });
+    update({
+      [node.textField]: text.trim(),
+      ...confirmedValues(node, labels, verdicts, picked),
+      ...(node.stateField ? { [node.stateField]: 'confirmed' } : {}),
+    });
     const next = opensAfter(node, picked);
     clear();
     // No question first: the tick is the answer, and unticking is how the person says no.
@@ -309,6 +349,23 @@ function CaptureView({
             state={dictation}
             labels={words}
           />
+          {known.length > 0 && (
+            <View style={styles.tags}>
+              {words.knownTags ? <Text style={styles.note}>{words.knownTags}</Text> : null}
+              {known.map((l) => (
+                <Pressable
+                  key={l.field}
+                  accessibilityRole="button"
+                  accessibilityLabel={`#${l.field}`}
+                  accessibilityState={{ selected: written.includes(l.field) }}
+                  onPress={() => writeTag(l.field)}
+                  style={[styles.tag, written.includes(l.field) && styles.tagOn]}
+                >
+                  <Text style={styles.tagText}>#{l.field}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
           {text.trim() !== '' && !dictation.busy && (
             <Pressable accessibilityRole="button" onPress={classifyWritten} style={styles.button}>
               <Text style={styles.buttonText}>{words.classify ?? words.sort}</Text>
@@ -325,7 +382,13 @@ function CaptureView({
       {error !== '' && <Text style={styles.error}>{error}</Text>}
       {phase === 'proposal' && (
         <View style={styles.proposal}>
-          <Text style={styles.said}>{text}</Text>
+          <TextInput
+            accessibilityLabel={words.write ?? words.dictate}
+            multiline
+            value={text}
+            onChangeText={edit}
+            style={[styles.input, styles.inputMultiline, styles.said]}
+          />
           {labels.map((label) => {
             const verdict = verdicts.find((v) => v.tag === label.field);
             const on = picked.has(label.field);
@@ -353,9 +416,11 @@ function CaptureView({
               </Pressable>
             );
           })}
-          <Pressable accessibilityRole="button" onPress={save} style={styles.button}>
-            <Text style={styles.buttonText}>{words.save ?? node.submitLabel}</Text>
-          </Pressable>
+          {text.trim() !== '' && (
+            <Pressable accessibilityRole="button" onPress={save} style={styles.button}>
+              <Text style={styles.buttonText}>{words.save ?? node.submitLabel}</Text>
+            </Pressable>
+          )}
         </View>
       )}
       {hasRow && phase !== 'classifying' && (
@@ -385,6 +450,10 @@ const styles = StyleSheet.create({
   note: { fontSize: 13, color: '#555' },
   choice: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
   choiceText: { flex: 1 },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+  tag: { borderRadius: 14, borderWidth: 1, borderColor: ACCENT, paddingHorizontal: 10, paddingVertical: 4 },
+  tagOn: { backgroundColor: '#dfe7fb' },
+  tagText: { color: ACCENT, fontSize: 14 },
   choiceLabel: { fontSize: 16, color: '#111' },
   box: {
     width: 24,
