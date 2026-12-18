@@ -148,6 +148,15 @@ describe('tags written into the note itself', () => {
     expect(hashtagsOf('сказал #терапевт.')).toEqual(['терапевт']);
   });
 
+  it('reads one written straight after punctuation, with no space before the hash', () => {
+    expect(hashtagsOf('скоро она закончится».#терапевту')).toEqual(['терапевту']);
+    expect(hashtagsOf('конец.#книга (#сон)')).toEqual(['книга', 'сон']);
+  });
+
+  it('still ignores a hash glued to a letter or a digit', () => {
+    expect(hashtagsOf('язык c#тест и 5#тест')).toEqual([]);
+  });
+
   it('is nothing when the text has none', () => {
     expect(hashtagsOf('просто мысль')).toEqual([]);
   });

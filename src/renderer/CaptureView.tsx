@@ -34,7 +34,8 @@ type Label = CaptureNode['labels'][number];
 export const tagsOf = (value: unknown): string[] =>
   typeof value === 'string' ? value.split('\n').map((t) => t.trim()).filter((t) => t !== '') : [];
 
-const HASHTAG = /(?:^|\s)#([^\s#]{2,40})/gu;
+// After a space, the start or punctuation, but never glued to a letter or digit (`c#`, `5#`).
+const HASHTAG = /(?:^|[\s.,;:!?()[\]{}«»"'“”„‘’…—–-])#([^\s#]{2,40})/gu;
 
 /**
  * The tags written into the text itself. Saying "#" aloud is not a thing, so this is the typed way
